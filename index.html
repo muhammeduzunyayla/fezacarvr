@@ -29,9 +29,10 @@
     <li><b>A / X:</b> vites D ↔ R (dururken)</li>
     <li><b>B / Y:</b> koltuğa yeniden otur</li>
     <li>Direksiyonu tutmazsan <b>thumbstick</b> ile de dönersin</li>
-    <li>El yönü yanlışsa: <b>iki thumbstick'e birden bas</b>, sağ stick ile ayarla, tekrar iki stick'e bas (kaydeder)</li>
+    <li><b>Sol stick:</b> radyo (sağ-sol kanal, yukarı-aşağı ses), kısa basınca aç/kapa</li>
+    <li>El yönü yanlışsa: <b>iki thumbstick'e 1 sn basılı tut</b>, sağ stick ile ayarla, tekrar 1 sn basılı tut (kaydeder)</li>
   </ul>
-  <div style="margin-top:6px;opacity:.75">Bilgisayarda test: W/S gaz-fren, A/D direksiyon, R vites, C kamera.<br>Kasarsa adresin sonuna <b>?lite=1</b> ekle (gölgesiz hafif mod).</div>
+  <div style="margin-top:6px;opacity:.75">Bilgisayarda test: W/S gaz-fren, A/D direksiyon, R vites, C kamera, M radyo (, . kanal, [ ] ses).<br>Kasarsa adresin sonuna <b>?lite=1</b> ekle (gölgesiz hafif mod).</div>
 </div>
 
 <script type="module">
@@ -523,8 +524,7 @@ for (const sx of [-1, 1]) {
 rbox(1.78, 0.26, 0.66, 0, 0.88, -0.88, mSoft, car, 0.08);
 rbox(1.6, 0.02, 0.02, 0, 0.995, -1.13, mAccent, car, 0.01);            // LED şerit
 rbox(0.52, 0.2, 0.3, -0.36, 1.0, -0.72, mSoft, car, 0.07);              // gösterge kabini
-rbox(0.2, 0.055, 0.025, -0.05, 1.52, -0.34, mSoft, car, 0.02);                // iç dikiz ayna
-rbox(0.02, 0.07, 0.02, -0.05, 1.58, -0.33, mSoft, car, 0.008);
+rbox(0.02, 0.1, 0.02, -0.05, 1.58, -0.34, mSoft, car, 0.008);   // iç dikiz ayna sapı
 
 // Orta konsol ve vites
 rbox(0.34, 0.32, 1.4, 0, 0.52, 0.0, mSoft, car, 0.07);
@@ -753,17 +753,71 @@ scTex.anisotropy = 8;
 
 const fmt = (t) => { const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
 
+/* ================= Aynalar (gerçek yansıma) ================= */
+const MIRRORS = [];
+const NOMIRROR = new URLSearchParams(location.search).has('nomirror');
+function addMirror(o) {
+  const rt = new THREE.WebGLRenderTarget(o.w, o.h, { type: THREE.HalfFloatType, depthBuffer: true });
+  rt.texture.wrapS = THREE.RepeatWrapping;
+  rt.texture.repeat.x = -1;          // ayna görüntüsü (yatay çevir)
+  rt.texture.offset.x = 1;
+  const cam = new THREE.PerspectiveCamera(o.fov, o.w / o.h, 0.3, 500);
+  cam.position.set(o.cam[0], o.cam[1], o.cam[2]);
+  cam.rotation.set(o.pitch || 0, o.yaw, 0, 'YXZ');
+  car.add(cam);
+  const g = new THREE.Group();
+  g.position.set(o.pos[0], o.pos[1], o.pos[2]);
+  g.rotation.set(o.rx || 0, o.ry || 0, 0, 'YXZ');
+  car.add(g);
+  rbox(o.pw + 0.02, o.ph + 0.02, 0.02, 0, 0, 0, mSoft, g, 0.008);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(o.pw, o.ph), new THREE.MeshBasicMaterial({ map: rt.texture }));
+  plane.position.z = 0.0115;
+  g.add(plane);
+  MIRRORS.push({ rt, cam });
+}
+if (!NOMIRROR) {
+  // İç dikiz ayna: arka camın dışından arkaya bakar
+  addMirror({ w: 640, h: 176, fov: 20, cam: [0, 1.4, 2.05], yaw: Math.PI, pitch: -0.02, pos: [-0.05, 1.52, -0.325], rx: 0.5, ry: -0.49, pw: 0.2, ph: 0.055 });
+  // Sol ve sağ yan aynalar: hafif dışa bakar
+  addMirror({ w: 280, h: 200, fov: 38, cam: [-1.0, 1.03, -0.78], yaw: Math.PI - 0.17, pos: [-0.99, 1.03, -0.8], ry: 0.54, pw: 0.13, ph: 0.1 });
+  addMirror({ w: 280, h: 200, fov: 38, cam: [1.0, 1.03, -0.78], yaw: Math.PI + 0.17, pos: [0.99, 1.03, -0.8], ry: -0.91, pw: 0.13, ph: 0.1 });
+}
+let mirFrame = 0;
+function renderMirrors() {
+  if (!MIRRORS.length) return;
+  mirFrame++;
+  const xrOn = renderer.xr.enabled, shAuto = renderer.shadowMap.autoUpdate;
+  const slow = renderer.xr.isPresenting || LITE;     // VR'da aynalar sırayla güncellenir
+  renderer.xr.enabled = false;
+  renderer.shadowMap.autoUpdate = false;
+  MIRRORS.forEach((m, i) => {
+    if (slow && (mirFrame + i) % 3 !== 0) return;
+    renderer.setRenderTarget(m.rt);
+    renderer.render(scene, m.cam);
+  });
+  renderer.setRenderTarget(null);
+  renderer.shadowMap.autoUpdate = shAuto;
+  renderer.xr.enabled = xrOn;
+}
+
 /* ================= Oyun durumu ================= */
 const startIdx = N - 5;
 const S = {
   x: pts[startIdx].x, z: pts[startIdx].z,
   h: Math.atan2(-tans[startIdx].x, -tans[startIdx].z),
-  v: 0, gear: 1, steer: 0, rpm: 900, dSpeed: 0, dRpm: 900,
+  v: 0, vx: 0, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, g: 1, shiftT: 0, rpmT: 900, slip: 0, spin: 0,
+  gear: 1, steer: 0, rpm: 300, dSpeed: 0, dRpm: 300,
   off: false, idx: startIdx, timing: false, visitedMid: true,
   lap: 0, lapT: 0, best: null
 };
 const MAXW = 4.4;
 const ACC = 10, BRAKE = 22, MAXF = 55, MAXR = 12;
+
+function fitText(g, text, maxW) {
+  if (g.measureText(text).width <= maxW) return text;
+  while (text.length > 1 && g.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+  return text + '…';
+}
 
 function drawScreens(dt) {
   S.dSpeed += (Math.abs(S.v) * 3.6 - S.dSpeed) * Math.min(1, dt * 10);
@@ -778,8 +832,9 @@ function drawScreens(dt) {
   cl.fillStyle = '#7a838d'; cl.font = '16px system-ui, sans-serif';
   cl.fillText('km/h', 394, 218);
   cl.fillStyle = S.gear > 0 ? '#4ade80' : '#f87171';
-  cl.font = 'bold 64px system-ui, sans-serif';
-  cl.fillText(S.gear > 0 ? 'D' : 'R', 256, 120);
+  cl.font = 'bold 54px system-ui, sans-serif';
+  cl.fillText(S.gear > 0 ? 'D' : 'R', 256, 100);
+  if (S.gear > 0) { cl.fillStyle = '#e8edf2'; cl.font = 'bold 36px system-ui, sans-serif'; cl.fillText(String(S.g), 256, 150); }
   if (S.off) { cl.fillStyle = '#ff5a52'; cl.font = 'bold 20px system-ui, sans-serif'; cl.fillText('PİST DIŞI', 256, 230); }
   clTex.needsUpdate = true;
 
@@ -787,20 +842,28 @@ function drawScreens(dt) {
   g.fillStyle = '#0a1018'; g.fillRect(0, 0, 512, 320);
   g.textBaseline = 'alphabetic'; g.textAlign = 'left';
   g.fillStyle = '#ffd166'; g.font = 'bold 20px system-ui, sans-serif';
-  g.fillText('FEZA DRIVE', 16, 36);
-  g.fillStyle = '#8b96a5'; g.font = '18px system-ui, sans-serif';
-  g.fillText(S.timing ? 'TUR ' + (S.lap + 1) : 'Çizgiyi geç', 16, 80);
-  g.fillStyle = '#ffffff'; g.font = 'bold 40px system-ui, sans-serif';
-  g.fillText(S.timing ? fmt(S.lapT) : '--:--', 16, 124);
-  g.fillStyle = '#8b96a5'; g.font = '18px system-ui, sans-serif';
-  g.fillText('EN İYİ', 16, 176);
-  g.fillStyle = '#4ade80'; g.font = 'bold 30px system-ui, sans-serif';
-  g.fillText(S.best !== null ? fmt(S.best) : '--', 16, 212);
-  if (S.off) { g.fillStyle = '#ff5a52'; g.font = 'bold 22px system-ui, sans-serif'; g.fillText('PİST DIŞI', 16, 290); }
+  g.fillText('FEZA DRIVE', 16, 30);
+  g.fillStyle = '#8b96a5'; g.font = '16px system-ui, sans-serif';
+  g.fillText(S.timing ? 'TUR ' + (S.lap + 1) : 'Çizgiyi geç', 16, 62);
+  g.fillStyle = '#ffffff'; g.font = 'bold 36px system-ui, sans-serif';
+  g.fillText(S.timing ? fmt(S.lapT) : '--:--', 16, 100);
+  g.fillStyle = '#8b96a5'; g.font = '16px system-ui, sans-serif';
+  g.fillText('EN İYİ', 16, 136);
+  g.fillStyle = '#4ade80'; g.font = 'bold 26px system-ui, sans-serif';
+  g.fillText(S.best !== null ? fmt(S.best) : '--', 16, 166);
+
+  // Radyo
+  g.fillStyle = radio.on ? '#ffd166' : '#6b7683';
+  g.font = '15px system-ui, sans-serif';
+  g.fillText(fitText(g, radio.on ? '♪ ' + radio.msg : 'Radyo kapalı', 184), 16, 206);
+  g.fillStyle = '#243040'; g.fillRect(16, 216, 170, 6);
+  g.fillStyle = radio.on ? '#ffd166' : '#556070'; g.fillRect(16, 216, 170 * radio.vol, 6);
+
+  if (S.off) { g.fillStyle = '#ff5a52'; g.font = 'bold 20px system-ui, sans-serif'; g.fillText('PİST DIŞI', 16, 300); }
   if (CAL.mode) {
-    g.fillStyle = '#ffd166'; g.font = 'bold 16px system-ui, sans-serif';
-    g.fillText('EL AYARI (sağ stick)', 16, 244);
-    g.fillText('roll ' + (CAL.roll * 57.3).toFixed(0) + '  pitch ' + (CAL.pitch * 57.3).toFixed(0), 16, 266);
+    g.fillStyle = '#ffd166'; g.font = 'bold 15px system-ui, sans-serif';
+    g.fillText('EL AYARI (sağ stick)', 16, 252);
+    g.fillText('roll ' + (CAL.roll * 57.3).toFixed(0) + '  pitch ' + (CAL.pitch * 57.3).toFixed(0), 16, 272);
   }
   g.drawImage(mapBg, 206, 10);
   const [mx, my] = mapXY(S.x, S.z);
@@ -943,7 +1006,7 @@ for (let i = 0; i < 2; i++) {
     if (!src || !src.handedness || src.handedness === 'none') return;
     const side = src.handedness;
     if (hands[side]) hands[side].hand.root.removeFromParent();
-    const h = { grip, src, side, hand: makeHand(side), holding: false, rimAngle: 0, last: 0, prevA: false, prevB: false, sPressed: false, idx: 0, fist: 0, thumb: 0.2 };
+    const h = { grip, src, side, hand: makeHand(side), holding: false, rimAngle: 0, last: 0, prevA: false, prevB: false, sPressed: false, sHold: 0, idx: 0, fist: 0, thumb: 0.2 };
     placeFree(h);
     grip.userData.h = h;
     hands[side] = h;
@@ -978,7 +1041,7 @@ if (DEBUG) {
   hf.apply(0.1, 0.35, 0.3);
   hf.root.position.set(0.0, 1.05, -0.15);
   car.add(hf.root);
-  window.__dbg = { camera, rig };
+  window.__dbg = { camera, rig, S };
 }
 
 /* ================= Klavye ================= */
@@ -987,6 +1050,11 @@ window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'KeyR') toggleGear();
   if (e.code === 'KeyC') { chase = !chase; setDesktopView(); }
+  if (e.code === 'KeyM') radioToggle();
+  if (e.code === 'Period') radioStep(1);
+  if (e.code === 'Comma') radioStep(-1);
+  if (e.code === 'BracketRight') radioVol(0.1);
+  if (e.code === 'BracketLeft') radioVol(-0.1);
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 function toggleGear() { if (Math.abs(S.v) < 2) S.gear *= -1; }
@@ -1025,35 +1093,226 @@ renderer.xr.addEventListener('sessionend', () => {
   setDesktopView();
 });
 
-/* ================= Ses (devire bağlı motor + rüzgar) ================= */
-let actx = null, oscA = null, oscB = null, filt = null, gain = null, windGain = null;
+/* ================= Ses ================= */
+let actx = null, SND = null;
+
+// Motor döngüsü: çevrim frekansının katlarından (armonikler) tek bir periyodik tampon
+function makeLoop(ctx, baseRpm, brightness, drive) {
+  const sr = ctx.sampleRate;
+  const cycles = 4;
+  const len = Math.round(sr * cycles * 120 / baseRpm);
+  const buf = ctx.createBuffer(1, len, sr);
+  const d = buf.getChannelData(0);
+  const H = 60, amps = [], phs = [];
+  for (let n = 1; n <= H; n++) {
+    let a = Math.exp(-Math.pow((n - 6) / (3 + brightness * 6), 2)) * (n % 6 === 0 ? 1.0 : 0.35);
+    a += 0.1 * Math.exp(-n / 14);
+    amps.push(a);
+    phs.push(rnd0() * TAU);
+  }
+  for (let i = 0; i < len; i++) {
+    const t = (i / len) * cycles * TAU;
+    let s = 0;
+    for (let n = 1; n <= H; n++) s += amps[n - 1] * Math.sin(n * t + phs[n - 1]);
+    d[i] = s;
+  }
+  let mx = 0;
+  for (let i = 0; i < len; i++) mx = Math.max(mx, Math.abs(d[i]));
+  for (let i = 0; i < len; i++) d[i] = Math.tanh((d[i] / mx) * drive) * 0.8 + (rnd0() * 2 - 1) * 0.05;
+  return buf;
+}
+
+function bed(ctx, type, freq, q) {
+  const src = ctx.createBufferSource();
+  src.buffer = SND.nb;
+  src.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = type; f.frequency.value = freq; f.Q.value = q;
+  const g = ctx.createGain();
+  g.gain.value = 0;
+  src.connect(f); f.connect(g); g.connect(SND.master);
+  src.start(0, rnd0() * 1.5);
+  return { g, f };
+}
+
+function initSound(ctx) {
+  const master = ctx.createGain();
+  master.gain.value = 0.9;
+  const comp = ctx.createDynamicsCompressor();
+  master.connect(comp);
+  comp.connect(ctx.destination);
+  const engineBus = ctx.createGain();
+  engineBus.gain.value = 0;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 40;
+  const engineLP = ctx.createBiquadFilter();
+  engineLP.type = 'lowpass'; engineLP.frequency.value = 1500;
+  engineBus.connect(hp); hp.connect(engineLP); engineLP.connect(master);
+  const layers = [[1100, 0.0, 2.2], [3200, 0.5, 2.8], [5800, 1.0, 3.4]].map(([base, br, dr]) => {
+    const src = ctx.createBufferSource();
+    src.buffer = makeLoop(ctx, base, br, dr);
+    src.loop = true;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    src.connect(g); g.connect(engineBus);
+    src.start();
+    return { src, g, base };
+  });
+  const nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const nd = nb.getChannelData(0);
+  for (let i = 0; i < nd.length; i++) nd[i] = rnd0() * 2 - 1;
+  SND = { master, engineBus, engineLP, layers, nb, startT: 0, thrPeak: 0, prevG: 1, popCool: 0 };
+  SND.road = bed(ctx, 'bandpass', 170, 0.7);
+  SND.wind = bed(ctx, 'bandpass', 800, 0.6);
+  SND.screech = bed(ctx, 'bandpass', 1700, 5);
+  SND.gravel = bed(ctx, 'lowpass', 900, 0.7);
+}
+
 function startAudio() {
   try {
     if (!actx) {
       actx = new (window.AudioContext || window.webkitAudioContext)();
-      oscA = actx.createOscillator(); oscA.type = 'sawtooth';
-      oscB = actx.createOscillator(); oscB.type = 'square';
-      const gB = actx.createGain(); gB.gain.value = 0.5;
-      filt = actx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 500;
-      gain = actx.createGain(); gain.gain.value = 0;
-      oscA.connect(filt); oscB.connect(gB); gB.connect(filt); filt.connect(gain); gain.connect(actx.destination);
-      oscA.start(); oscB.start();
-      const buf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      const ns = actx.createBufferSource(); ns.buffer = buf; ns.loop = true;
-      const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 700; bp.Q.value = 0.6;
-      windGain = actx.createGain(); windGain.gain.value = 0;
-      ns.connect(bp); bp.connect(windGain); windGain.connect(actx.destination);
-      ns.start();
+      initSound(actx);
     }
     if (actx.state === 'suspended') actx.resume();
-  } catch (e) { /* ses açılamazsa oyun yine çalışır */ }
+  } catch (e) { console.warn('ses açılamadı', e); }
 }
 window.addEventListener('pointerdown', startAudio);
 window.addEventListener('keydown', startAudio);
 
+function burst(t0, dur, freq, vol) {
+  const src = actx.createBufferSource();
+  src.buffer = SND.nb;
+  const bp = actx.createBiquadFilter();
+  bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = 0.8;
+  const g = actx.createGain();
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  src.connect(bp); bp.connect(g); g.connect(SND.master);
+  src.start(t0, rnd0() * 1.5, dur + 0.05);
+}
+function thump() {
+  const t = actx.currentTime;
+  const o = actx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(120, t);
+  o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.18, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+  o.connect(g); g.connect(SND.master);
+  o.start(t); o.stop(t + 0.16);
+}
+
+function updateSound(dt) {
+  if (!actx || !SND) return;
+  const t = actx.currentTime;
+  SND.startT += dt;
+  const rpm = S.rpm + (S.rpm < 1300 ? Math.sin(t * 11) * 25 : 0);
+  const thr = S.thr;
+  const wl = rpm < 3200 ? Math.min(1, (3200 - rpm) / 2100) : 0;
+  const wh = rpm > 3200 ? Math.min(1, (rpm - 3200) / 2600) : 0;
+  const wts = [wl, Math.max(0, 1 - wl - wh), wh];
+  const load = 0.35 + 0.65 * thr;
+  SND.layers.forEach((L, i) => {
+    L.src.playbackRate.setTargetAtTime(clampv(rpm / L.base, 0.3, 3.5), t, 0.03);
+    L.g.gain.setTargetAtTime(Math.sqrt(wts[i]) * load, t, 0.04);
+  });
+  const ramp = Math.min(1, SND.startT / 1.2);
+  SND.engineBus.gain.setTargetAtTime(ramp * (0.16 + 0.22 * thr), t, 0.06);
+  SND.engineLP.frequency.setTargetAtTime(600 + rpm * 0.3 + thr * 1400, t, 0.05);
+
+  const kmh = Math.abs(S.vx) * 3.6;
+  SND.road.g.gain.setTargetAtTime(Math.min(0.1, kmh * 0.0007), t, 0.1);
+  SND.wind.g.gain.setTargetAtTime(Math.min(0.08, kmh * 0.0005), t, 0.1);
+  SND.screech.g.gain.setTargetAtTime(S.slip * 0.16, t, 0.05);
+  SND.screech.f.frequency.setTargetAtTime(1500 + 500 * S.slip, t, 0.05);
+  SND.gravel.g.gain.setTargetAtTime(S.off ? Math.min(0.14, kmh * 0.004) : 0, t, 0.1);
+
+  // Gaz kesince egzoz patlaması
+  SND.popCool -= dt;
+  if (thr >= 0.15) SND.thrPeak = Math.max(SND.thrPeak, thr);
+  else {
+    if (SND.thrPeak > 0.6 && rpm > 3800 && SND.popCool <= 0) {
+      SND.popCool = 0.7;
+      const k = 2 + Math.floor(rnd0() * 3);
+      for (let i = 0; i < k; i++) burst(t + 0.04 + i * (0.05 + rnd0() * 0.08), 0.07, 500 + rnd0() * 500, 0.1);
+    }
+    SND.thrPeak = 0;
+  }
+  // Vites geçişi
+  if (S.g !== SND.prevG && S.gear > 0) thump();
+  SND.prevG = S.g;
+}
+
+/* ================= Radyo ================= */
+const FALLBACK_STATIONS = [
+  { name: 'SomaFM Groove Salad', url: 'https://ice1.somafm.com/groovesalad-128-mp3' },
+  { name: 'SomaFM Secret Agent', url: 'https://ice1.somafm.com/secretagent-128-mp3' },
+  { name: 'SomaFM Space Station', url: 'https://ice1.somafm.com/spacestation-128-mp3' },
+  { name: 'SomaFM Indie Pop Rocks', url: 'https://ice1.somafm.com/indiepop-128-mp3' }
+];
+const radio = { on: false, idx: 0, vol: 0.6, stations: FALLBACK_STATIONS.slice(), audio: new Audio(), msg: '', latched: false };
+radio.audio.preload = 'none';
+radio.audio.volume = radio.vol;
+radio.audio.onerror = () => {
+  if (!radio.on) return;
+  radio.msg = 'Bağlanamadı';
+  setTimeout(() => { if (radio.on && radio.msg === 'Bağlanamadı') radioStep(1); }, 1500);
+};
+
+function radioLoad() {
+  // FEZA FM: fezafm/playlist.json varsa (kendi şarkıların) en başa eklenir
+  fetch('fezafm/playlist.json').then(r => (r.ok ? r.json() : null)).then(list => {
+    if (Array.isArray(list) && list.length) radio.stations.unshift({ name: 'FEZA FM', playlist: list.map(f => 'fezafm/' + f) });
+  }).catch(() => {});
+  // Türkiye radyoları (radio-browser dizini)
+  fetch('https://de1.api.radio-browser.info/json/stations/search?countrycode=TR&hidebroken=true&order=clickcount&reverse=true&limit=60')
+    .then(r => r.json()).then(list => {
+      const seen = new Set(), out = [];
+      for (const s of list) {
+        const url = s.url_resolved || s.url;
+        if (!url || !url.startsWith('https://') || /\.m3u8?(\?|$)/i.test(url)) continue;
+        const codec = (s.codec || '').toUpperCase();
+        if (codec && !['MP3', 'AAC', 'AAC+', 'MPEG'].includes(codec)) continue;
+        const nm = (s.name || '').trim();
+        if (!nm || seen.has(nm.toLowerCase())) continue;
+        seen.add(nm.toLowerCase());
+        out.push({ name: nm, url });
+        if (out.length >= 25) break;
+      }
+      if (out.length) {
+        const fez = radio.stations.filter(s => s.playlist);
+        radio.stations = fez.concat(out, FALLBACK_STATIONS);
+        radio.idx = 0;
+      }
+    }).catch(() => {});
+}
+function radioPlay() {
+  const st = radio.stations[radio.idx];
+  if (!st) return;
+  const a = radio.audio;
+  a.onended = null;
+  if (st.playlist) {
+    const pick = () => st.playlist[Math.floor(rnd0() * st.playlist.length)];
+    a.src = pick();
+    a.onended = () => { a.src = pick(); a.play().catch(() => {}); };
+  } else {
+    a.src = st.url;
+  }
+  a.volume = radio.vol;
+  radio.on = true;
+  radio.msg = st.name;
+  a.play().catch(() => { radio.msg = 'Bağlanamadı'; });
+}
+function radioStop() { radio.audio.pause(); radio.on = false; radio.msg = ''; }
+function radioToggle() { if (radio.on) radioStop(); else radioPlay(); }
+function radioStep(d) { radio.idx = (radio.idx + d + radio.stations.length) % radio.stations.length; radioPlay(); }
+function radioVol(dv) { radio.vol = clampv(radio.vol + dv, 0, 1); radio.audio.volume = radio.vol; }
+radioLoad();
+
 /* ================= Girdi ================= */
+let calT = 0, calDone = false;
 function readInputs(dt) {
   let throttle = 0, brake = 0, stick = 0, target = 0, holdingAny = false;
 
@@ -1071,14 +1330,27 @@ function readInputs(dt) {
       const four = gp.axes.length >= 4;
       const ax = four ? gp.axes[2] : (gp.axes[0] || 0);
       const ay = four ? gp.axes[3] : (gp.axes[1] || 0);
-      if (CAL.mode && side === 'right') {
+      if (side === 'left') {
+        // Sol thumbstick: radyo (sağ-sol kanal, yukarı-aşağı ses)
+        if (Math.abs(ax) > 0.75) { if (!radio.latched) { radio.latched = true; radioStep(ax > 0 ? 1 : -1); } }
+        else if (Math.abs(ax) < 0.5) radio.latched = false;
+        if (Math.abs(ay) > 0.4) radioVol(-ay * dt * 0.5);
+      } else if (CAL.mode) {
         CAL.roll += ax * dt * 1.2;
         CAL.pitch += ay * dt * 1.2;
         for (const s2 of ['left', 'right']) if (hands[s2] && !hands[s2].holding) placeFree(hands[s2]);
       } else if (Math.abs(ax) > 0.15) {
         stick = ax;
       }
-      h.sPressed = !!(b[3] && b[3].pressed);
+
+      // Sol stick'e kısa basış: radyo aç/kapa
+      const sp = !!(b[3] && b[3].pressed);
+      if (sp) h.sHold += dt;
+      else {
+        if (side === 'left' && h.sHold > 0 && h.sHold < 0.5 && !(hands.right && hands.right.sPressed)) radioToggle();
+        h.sHold = 0;
+      }
+      h.sPressed = sp;
 
       const aPressed = !!(b[4] && b[4].pressed);
       if (aPressed && !h.prevA) { toggleGear(); buzz(h, 0.3, 30); }
@@ -1092,7 +1364,7 @@ function readInputs(dt) {
         if (p.r > 0.03 && p.r < 0.42 && Math.abs(p.z) < 0.3) {
           h.holding = true;
           rebase = true;
-          h.rimAngle = p.a + S.steer;     // jantın üstündeki sabit nokta
+          h.rimAngle = p.a + S.steer;
           placeHold(h);
           buzz(h, 0.5, 45);
         }
@@ -1102,7 +1374,6 @@ function readInputs(dt) {
         placeFree(h);
       }
 
-      // Parmak pozu: işaret = tetik, diğerleri = grip, başparmak = tuşlara dokunma
       const thumbOn = [3, 4, 5].some(k => b[k] && (b[k].touched || b[k].pressed));
       let ti = trig, tf = sqv, tt = thumbOn ? 0.75 : 0.15;
       if (h.holding) { ti = 0.65; tf = 0.65; tt = 0.45; }
@@ -1112,10 +1383,14 @@ function readInputs(dt) {
       h.hand.apply(h.idx, h.fist, h.thumb);
     }
 
-    // İki thumbstick'e birden basılırsa el ayarı modu açılır/kapanır
-    const both = !!(hands.left && hands.right && hands.left.sPressed && hands.right.sPressed);
-    if (both && !calHeld) { CAL.mode = !CAL.mode; if (!CAL.mode) saveCal(); }
-    calHeld = both;
+    // İki thumbstick'e 1 saniye birlikte basılı tutulursa el ayarı modu açılır/kapanır
+    const bothDown = !!(hands.left && hands.right && hands.left.sPressed && hands.right.sPressed);
+    if (bothDown) {
+      calT += dt;
+      if (calT > 1.0 && !calDone) { CAL.mode = !CAL.mode; if (!CAL.mode) saveCal(); calDone = true; }
+    } else {
+      calT = 0; calDone = false;
+    }
 
     const holders = ['left', 'right'].map(s => hands[s]).filter(h => h && h.holding);
     if (rebase) for (const h of holders) h.last = handOnWheel(h).a;
@@ -1143,41 +1418,112 @@ function readInputs(dt) {
   return { throttle, brake };
 }
 
-/* ================= Fizik ================= */
+/* ================= Fizik (dinamik bisiklet modeli + otomatik vites) ================= */
+const PHY = { m: 1400, Iz: 2300, a: 1.5, b: 1.7, R: 0.33, fin: 3.4, ratios: [0, 3.6, 2.2, 1.55, 1.15, 0.9, 0.72], rev: 3.4, CdA: 0.62, rho: 1.2, Cf: 95000, Cr: 105000 };
+const GRAV = 9.81;
+const FZF = PHY.m * GRAV * PHY.b / (PHY.a + PHY.b);
+const FZR = PHY.m * GRAV * PHY.a / (PHY.a + PHY.b);
+const clampv = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const torqueAt = (rpm) => { const x = (rpm - 4200) / 4200; return 260 * Math.max(0.35, 1 - 0.65 * x * x); };
+
 function physics(inp, dt) {
-  const dir = S.gear;
-  if (inp.throttle > 0) S.v += dir * inp.throttle * (dir > 0 ? ACC : ACC * 0.5) * dt;
-  if (inp.brake > 0 && S.v !== 0) {
-    const dv = Math.min(Math.abs(S.v), BRAKE * inp.brake * dt);
-    S.v -= Math.sign(S.v) * dv;
-  }
+  // Pedallar: tepki gecikmesi + eğri (hafif basış daha hassas)
+  S.thr += (inp.throttle - S.thr) * Math.min(1, dt / 0.07);
+  S.brk += (inp.brake - S.brk) * Math.min(1, dt / 0.05);
+  const thr = Math.pow(S.thr, 1.35), brk = Math.pow(S.brk, 1.25);
+
   const n = nearest(S.x, S.z);
   S.off = n.d > ROAD_W / 2 + 0.8;
-  if (S.off && Math.abs(S.v) > 2 && renderer.xr.isPresenting) {
-    rumbleT -= dt;
-    if (rumbleT <= 0) {
-      rumbleT = 0.1;
-      for (const sd of ['left', 'right']) if (hands[sd]) buzz(hands[sd], Math.min(0.6, 0.15 + Math.abs(S.v) * 0.015), 60);
+  const mu = S.off ? 0.55 : 1.05;
+
+  // Direksiyon -> tekerlek açısı (hızla azalır, + = sola)
+  const sn = S.steer / MAXW;
+  const shape = Math.sign(sn) * Math.pow(Math.abs(sn), 1.25);
+  const spd = Math.abs(S.vx);
+  const dMax = 0.52 / (1 + Math.pow(spd / 16, 1.5));
+  const rack = 2.4 * dt;
+  S.delta += clampv(-shape * dMax - S.delta, -rack, rack);
+  const delta = S.delta, cd = Math.cos(delta), td = Math.tan(delta);
+
+  const steps = Math.max(1, Math.ceil(dt / 0.01));
+  const h = dt / steps;
+  const dir = S.gear;
+  let maxSlip = 0, spin = 0;
+  for (let k = 0; k < steps; k++) {
+    let vx = S.vx, vy = S.vy, r = S.r;
+    const ratio = dir > 0 ? PHY.ratios[S.g] : PHY.rev;
+    const wheelRpm = Math.abs(vx) / PHY.R * 9.549;
+    let eRpm = Math.max(900, wheelRpm * ratio * PHY.fin);
+    if (eRpm < 1800 && thr > 0.02) eRpm = Math.max(eRpm, 900 + thr * 2600);   // debriyaj kayması
+    S.rpmT = eRpm;
+
+    // Sürüş kuvveti
+    let Fd = 0;
+    if (S.shiftT > 0) S.shiftT -= h;
+    else if (eRpm < 7100 && !(dir < 0 && vx < -6)) Fd = dir * torqueAt(Math.max(eRpm, 1800)) * thr * ratio * PHY.fin * 0.9 / PHY.R;
+    const Fcap = 0.65 * mu * PHY.m * GRAV;
+    if (Math.abs(Fd) > Fcap) { Fd = Math.sign(Fd) * Fcap; spin = 1; }
+    const axD = Fd / PHY.m;
+
+    // Hıza karşı direnç: hava, yuvarlanma, motor freni, fren
+    const sgn = Math.sign(vx);
+    let Fr = 0;
+    if (Math.abs(vx) > 0.02) {
+      Fr += 0.5 * PHY.rho * PHY.CdA * vx * vx + (S.off ? 0.05 : 0.015) * PHY.m * GRAV;
+      if (thr < 0.05) Fr += (60 * (eRpm / 6000 + 0.3)) * ratio * PHY.fin * 0.9 / PHY.R * 0.9;
+      Fr += brk * 0.95 * mu * PHY.m * GRAV;
     }
+    const axR = Fr / PHY.m;
+
+    // Lastik kuvvetleri (doyumlu), boylamsal yük yanal tutuşu azaltır
+    const dem = Math.abs(axD) + brk * 0.95 * mu * GRAV;
+    const ltr = Math.sqrt(Math.max(0.2, 1 - Math.pow(dem / (mu * GRAV), 2)));
+    const vxa = vx >= 0 ? Math.max(vx, 3) : Math.min(vx, -3);
+    const avx = Math.abs(vxa), sg = vxa >= 0 ? 1 : -1;
+    const af = Math.atan2(vy + PHY.a * r, avx) - sg * delta;
+    const ar = Math.atan2(vy - PHY.b * r, avx);
+    const Fmf = mu * FZF * ltr, Fmr = mu * FZR * ltr;
+    const Fyf = -Fmf * Math.tanh(PHY.Cf * af / Fmf);
+    const Fyr = -Fmr * Math.tanh(PHY.Cr * ar / Fmr);
+    maxSlip = Math.max(maxSlip, Math.abs(af), Math.abs(ar));
+
+    vy += ((Fyf * cd + Fyr) / PHY.m - vx * r) * h;
+    r += ((PHY.a * Fyf * cd - PHY.b * Fyr) / PHY.Iz) * h;
+    vx += (axD + vy * r) * h;
+    const dvR = axR * h;
+    if (Math.abs(vx) <= dvR) vx = 0; else vx -= sgn * dvR;
+
+    // Düşük hızda kinematik modele geç (park hızı)
+    const w = clampv((Math.abs(vx) - 2) / 3, 0, 1);
+    if (w < 1) {
+      r = r * w + (vx / (PHY.a + PHY.b)) * td * (1 - w);
+      vy *= w;
+    }
+
+    S.h += r * h;
+    const fx = -Math.sin(S.h), fz = -Math.cos(S.h), lx = -Math.cos(S.h), lz = Math.sin(S.h);
+    S.x += (fx * vx + lx * vy) * h;
+    S.z += (fz * vx + lz * vy) * h;
+    S.vx = vx; S.vy = vy; S.r = r;
   }
-  S.v -= S.v * (0.22 + (S.off ? 0.7 : 0)) * dt;
-  if (inp.throttle === 0 && inp.brake === 0 && Math.abs(S.v) < 0.5) S.v *= (1 - 4 * dt);
-  S.v = Math.max(-MAXR, Math.min(MAXF, S.v));
+  S.v = S.vx;
+  S.slip = spd > 3 ? clampv((maxSlip - 0.08) / 0.12, 0, 1) : 0;
+  S.spin = spin;
 
-  const speedScale = 1 / (1 + Math.pow(Math.abs(S.v) / 22, 2));
-  const delta = (S.steer / MAXW) * 0.5 * speedScale;
-  S.h -= (S.v / WHEELBASE) * Math.tan(delta) * dt;
-  S.x += -Math.sin(S.h) * S.v * dt;
-  S.z += -Math.cos(S.h) * S.v * dt;
-
-  // Devir (6 vitesli sanal şanzıman)
-  const kmh = Math.abs(S.v) * 3.6;
-  const gs = [0, 38, 70, 105, 145, 195, 400];
-  let gi = 0;
-  while (gi < 5 && kmh > gs[gi + 1]) gi++;
-  let rpmT = 1100 + Math.min(1, (kmh - gs[gi]) / (gs[gi + 1] - gs[gi])) * 5400;
-  if (kmh < 5) rpmT = 900 + inp.throttle * 3500;
-  S.rpm += (rpmT - S.rpm) * Math.min(1, dt * 8);
+  // Otomatik vites
+  if (S.gear > 0) {
+    if (Math.abs(S.vx) < 1.0) S.g = 1;
+    const wr = Math.abs(S.vx) / PHY.R * 9.549;
+    const rpmG = wr * PHY.ratios[S.g] * PHY.fin;
+    if (S.shiftT <= 0) {
+      if (S.g < 6 && rpmG > (S.thr > 0.7 ? 6500 : (S.thr > 0.3 ? 5000 : 3600))) { S.g++; S.shiftT = 0.22; }
+      else if (S.g > 1 && rpmG < 1900) { S.g--; S.shiftT = 0.1; }
+      else if (S.g > 1 && S.thr > 0.85 && wr * PHY.ratios[S.g - 1] * PHY.fin < 6400 && rpmG < 3300) { S.g--; S.shiftT = 0.15; }
+    }
+  } else {
+    S.g = 1;
+  }
+  S.rpm += (S.rpmT - S.rpm) * Math.min(1, dt * 12);
 
   // Tur takibi
   const idx = n.i;
@@ -1194,13 +1540,30 @@ function physics(inp, dt) {
   S.idx = idx;
   if (S.timing) S.lapT += dt;
 
+  // Görseller
   car.position.set(S.x, 0, S.z);
   car.rotation.y = S.h;
-  for (const p of frontPivots) p.rotation.y = -delta;
+  for (const p of frontPivots) p.rotation.y = delta;
   wheelSpin.rotation.z = -S.steer;
   lever.position.z = S.gear > 0 ? -0.25 : -0.05;
   padGas.rotation.x = -0.6 - 0.35 * inp.throttle;
   padBrake.rotation.x = -0.6 - 0.35 * inp.brake;
+
+  // Titreşim: yol dışı ve lastik kayması
+  if (renderer.xr.isPresenting) {
+    rumbleT -= dt;
+    if (rumbleT <= 0) {
+      let amp = 0;
+      if (S.off && Math.abs(S.vx) > 2) amp = Math.min(0.6, 0.15 + Math.abs(S.vx) * 0.015);
+      amp = Math.max(amp, S.slip * 0.7);
+      if (amp > 0.05) {
+        rumbleT = 0.09;
+        for (const sd of ['left', 'right']) if (hands[sd]) buzz(hands[sd], amp, 70);
+      } else {
+        rumbleT = 0.05;
+      }
+    }
+  }
 }
 
 car.traverse((o) => { if (o.isMesh) o.castShadow = true; });
@@ -1226,15 +1589,8 @@ renderer.setAnimationLoop(() => {
   hudT -= dt;
   if (hudT <= 0) { drawScreens(0.05); hudT = 0.05; }
 
-  if (actx && gain) {
-    const t = actx.currentTime, kmh = Math.abs(S.v) * 3.6;
-    const f0 = S.rpm / 30;
-    oscA.frequency.setTargetAtTime(f0, t, 0.03);
-    oscB.frequency.setTargetAtTime(f0 * 0.5, t, 0.03);
-    filt.frequency.setTargetAtTime(350 + S.rpm * 0.18 + inp.throttle * 250, t, 0.05);
-    gain.gain.setTargetAtTime(0.035 + inp.throttle * 0.05, t, 0.08);
-    windGain.gain.setTargetAtTime(Math.min(0.07, kmh * 0.0005), t, 0.1);
-  }
+  updateSound(dt);
+  renderMirrors();
 
   renderer.render(scene, camera);
 });
