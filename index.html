@@ -182,8 +182,8 @@ function detailTexture() {
   const c = mkCanvas(256, 256), g = c.getContext('2d');
   g.fillStyle = '#e9e9e9';
   g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2600; i++) {
-    const v = 190 + Math.floor(rnd0() * 65);
+  for (let i = 0; i < 5200; i++) {
+    const v = 175 + Math.floor(rnd0() * 80);
     g.fillStyle = `rgba(${v},${v},${v},.55)`;
     g.fillRect(rnd0() * 256, rnd0() * 256, 1 + rnd0() * 2, 1 + rnd0() * 4);
   }
@@ -196,51 +196,129 @@ function detailTexture() {
   }
   return rep(srgb(new THREE.CanvasTexture(c)), 1, 1, 8);
 }
+let roadBumpTex = null;
 function roadTexture() {
-  const c = mkCanvas(512, 512), g = c.getContext('2d');
-  g.fillStyle = '#3b3d42';
-  g.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 14000; i++) {
-    g.fillStyle = rnd0() > 0.45 ? `rgba(255,255,255,${rnd0() * 0.07})` : `rgba(0,0,0,${rnd0() * 0.16})`;
-    g.fillRect(rnd0() * 512, rnd0() * 512, 1 + rnd0() * 2, 1 + rnd0() * 2);
+  const N = LITE ? 512 : 1024, k = N / 512;
+  const c = mkCanvas(N, N), g = c.getContext('2d'), cb = mkCanvas(N, N), gb = cb.getContext('2d');
+  g.scale(k, k); gb.scale(k, k);
+  g.fillStyle = '#585b61'; g.fillRect(0, 0, 512, 512);
+  gb.fillStyle = '#808080'; gb.fillRect(0, 0, 512, 512);
+  // asfalt agregası: iri ve ince taneler
+  for (let i = 0; i < 22000; i++) {
+    const x = rnd0() * 512, y = rnd0() * 512, sz = 0.7 + rnd0() * 1.8, l = rnd0();
+    g.fillStyle = l > 0.5 ? `rgba(255,255,255,${rnd0() * 0.09})` : `rgba(0,0,0,${rnd0() * 0.2})`;
+    g.fillRect(x, y, sz, sz);
+    gb.fillStyle = l > 0.5 ? 'rgba(255,255,255,.22)' : 'rgba(0,0,0,.25)';
+    gb.fillRect(x, y, sz, sz);
   }
-  g.fillStyle = 'rgba(0,0,0,.14)';
-  g.fillRect(512 * 0.26, 0, 512 * 0.07, 512);
-  g.fillRect(512 * 0.67, 0, 512 * 0.07, 512);
-  g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1;
-  for (let i = 0; i < 6; i++) {
-    g.beginPath();
-    let x = rnd0() * 512, y = rnd0() * 512;
-    g.moveTo(x, y);
-    for (let k = 0; k < 6; k++) { x += (rnd0() - 0.5) * 50; y += (rnd0() - 0.2) * 40; g.lineTo(x, y); }
-    g.stroke();
+  // büyük renk lekeleri
+  for (let i = 0; i < 40; i++) {
+    const x = rnd0() * 512, y = rnd0() * 512, r = 30 + rnd0() * 70, gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, rnd0() > 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.09)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  g.fillStyle = '#f2f2f2';
-  g.fillRect(20, 0, 8, 512);
-  g.fillRect(512 - 28, 0, 8, 512);
-  g.fillStyle = '#f4d35e';
-  g.fillRect(256 - 4, 0, 8, 170);
+  // teker izleri (cilalı koyu şeritler) ve orta yağ lekesi
+  for (const cx of [0.28, 0.7]) {
+    const gr = g.createLinearGradient(512 * (cx - 0.06), 0, 512 * (cx + 0.06), 0);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,.2)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(512 * (cx - 0.06), 0, 512 * 0.12, 512);
+  }
+  for (let i = 0; i < 10; i++) {
+    const x = 256 + (rnd0() - 0.5) * 40, y = rnd0() * 512, r = 5 + rnd0() * 12, gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(10,10,12,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // yama (kare asfalt tamiri)
+  for (let i = 0; i < 4; i++) {
+    const x = 50 + rnd0() * 350, y = rnd0() * 480, w = 40 + rnd0() * 90, h = 25 + rnd0() * 60;
+    g.fillStyle = `rgba(${rnd0() > 0.5 ? '0,0,0,.18' : '255,255,255,.06'})`; g.fillRect(x, y, w, h);
+    g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1.2; g.strokeRect(x, y, w, h);
+    gb.fillStyle = 'rgba(255,255,255,.12)'; gb.fillRect(x, y, w, h);
+    gb.strokeStyle = 'rgba(0,0,0,.7)'; gb.strokeRect(x, y, w, h);
+  }
+  // çatlaklar (dallı)
+  const crack = (x, y, ang, len, w) => {
+    for (let n = 0; n < len; n++) {
+      const nx = x + Math.cos(ang) * 5, ny = y + Math.sin(ang) * 5;
+      g.strokeStyle = 'rgba(8,8,10,.55)'; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+      gb.strokeStyle = 'rgba(0,0,0,.75)'; gb.lineWidth = w + 0.6; gb.beginPath(); gb.moveTo(x, y); gb.lineTo(nx, ny); gb.stroke();
+      x = nx; y = ny; ang += (rnd0() - 0.5) * 0.9;
+      if (rnd0() < 0.08 && w > 0.5) crack(x, y, ang + (rnd0() > 0.5 ? 1 : -1) * 0.9, Math.floor(len * 0.4), w * 0.6);
+    }
+  };
+  for (let i = 0; i < 9; i++) crack(rnd0() * 512, rnd0() * 512, rnd0() * 6.28, 12 + Math.floor(rnd0() * 22), 1.1);
+  // kenar çizgileri (aşınmış) ve kesikli orta çizgi
+  const worn = (x, y, w, h, col) => {
+    g.fillStyle = col; g.fillRect(x, y, w, h);
+    for (let i = 0; i < w * h / 10; i++) { g.fillStyle = `rgba(88,91,97,${0.18 + rnd0() * 0.3})`; g.fillRect(x + rnd0() * w, y + rnd0() * h, 0.8 + rnd0() * 0.8, 0.8 + rnd0() * 1.2); }
+  };
+  worn(20, 0, 8, 512, '#ececec'); worn(512 - 28, 0, 8, 512, '#ececec');
+  worn(256 - 4, 0, 8, 170, '#f2cf55');
+  roadBumpTex = rep(new THREE.CanvasTexture(cb), 1, 1, 8);
   return rep(srgb(new THREE.CanvasTexture(c)), 1, 1, 8);
 }
+let bldBumpTex = null;
 function windowTexture(emit) {
-  const c = mkCanvas(192, 112), g = c.getContext('2d');
-  g.fillStyle = emit ? '#000' : '#cfcac1';
-  g.fillRect(0, 0, 192, 112);
-  if (emit) { g.fillStyle = '#c98a4a'; g.fillRect(36, 20, 58, 62); g.fillRect(98, 20, 58, 62); return rep(srgb(new THREE.CanvasTexture(c)), 1, 1, 4); }
-  for (let i = 0; i < 400; i++) { g.fillStyle = 'rgba(0,0,0,.04)'; g.fillRect(rnd0() * 192, rnd0() * 112, 2, 2); }
-  const gl = g.createLinearGradient(0, 18, 0, 84);
-  gl.addColorStop(0, '#7f9bb8'); gl.addColorStop(1, '#1f2c3a');
-  g.fillStyle = gl; g.fillRect(34, 18, 124, 66);
-  g.strokeStyle = '#8a857c'; g.lineWidth = 4; g.strokeRect(34, 18, 124, 66);
-  g.beginPath(); g.moveTo(96, 18); g.lineTo(96, 84); g.stroke();
-  g.fillStyle = '#a9a49b'; g.fillRect(30, 84, 132, 6);
+  const k = LITE ? 1 : 2, W = 192 * k, H = 112 * k;
+  const c = mkCanvas(W, H), g = c.getContext('2d');
+  g.scale(k, k);
+  if (emit) {
+    g.fillStyle = '#000'; g.fillRect(0, 0, 192, 112);
+    g.fillStyle = '#c98a4a'; g.fillRect(36, 20, 58, 62); g.fillRect(98, 20, 58, 62);
+    return rep(srgb(new THREE.CanvasTexture(c)), 1, 1, 4);
+  }
+  const cb = mkCanvas(W, H), gb = cb.getContext('2d');
+  gb.scale(k, k);
+  // beton panel
+  g.fillStyle = '#cdc8bf'; g.fillRect(0, 0, 192, 112);
+  gb.fillStyle = '#9a9a9a'; gb.fillRect(0, 0, 192, 112);
+  for (let i = 0; i < 1400; i++) {
+    const x = rnd0() * 192, y = rnd0() * 112, d = rnd0() > 0.5;
+    g.fillStyle = d ? `rgba(0,0,0,${rnd0() * 0.06})` : `rgba(255,255,255,${rnd0() * 0.07})`; g.fillRect(x, y, 1 + rnd0() * 2, 1 + rnd0() * 2);
+    gb.fillStyle = d ? 'rgba(0,0,0,.18)' : 'rgba(255,255,255,.18)'; gb.fillRect(x, y, 1.5, 1.5);
+  }
+  // kat döşemesi bandı ve panel derzleri
+  g.fillStyle = '#b9b4ab'; g.fillRect(0, 98, 192, 14);
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, 97, 192, 1.5);
+  g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(0, 98.5, 192, 1);
+  gb.fillStyle = '#c8c8c8'; gb.fillRect(0, 98, 192, 14); gb.fillStyle = '#222'; gb.fillRect(0, 96.5, 192, 1.5);
+  g.fillStyle = 'rgba(0,0,0,.16)'; g.fillRect(0, 0, 1.2, 112); g.fillRect(190.8, 0, 1.2, 112);
+  gb.fillStyle = '#222'; gb.fillRect(0, 0, 1.5, 112); gb.fillRect(190.5, 0, 1.5, 112);
+  // pencere: çerçeve, cam, gökyüzü yansıması
+  g.fillStyle = '#6d6a63'; g.fillRect(31, 15, 130, 72);
+  gb.fillStyle = '#d0d0d0'; gb.fillRect(31, 15, 130, 72);
+  for (const x0 of [36, 99]) {
+    const gl = g.createLinearGradient(0, 20, 0, 82);
+    gl.addColorStop(0, '#8fb0cf'); gl.addColorStop(0.45, '#4d6580'); gl.addColorStop(1, '#17212c');
+    g.fillStyle = gl; g.fillRect(x0, 20, 57, 62);
+    gb.fillStyle = '#303030'; gb.fillRect(x0, 20, 57, 62);
+    g.save(); g.beginPath(); g.rect(x0, 20, 57, 62); g.clip();
+    g.fillStyle = 'rgba(255,255,255,.16)'; g.beginPath(); g.moveTo(x0 + 8, 20); g.lineTo(x0 + 24, 20); g.lineTo(x0 + 6, 82); g.lineTo(x0 - 10, 82); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.07)'; g.beginPath(); g.moveTo(x0 + 34, 20); g.lineTo(x0 + 42, 20); g.lineTo(x0 + 24, 82); g.lineTo(x0 + 16, 82); g.fill();
+    // perde
+    g.fillStyle = 'rgba(220,210,190,.22)'; g.fillRect(x0, 20, 57, 11 + ((x0 * 7) % 9));
+    g.restore();
+  }
+  g.fillStyle = '#7a776f'; g.fillRect(94, 20, 5, 62); gb.fillStyle = '#d8d8d8'; gb.fillRect(94, 20, 5, 62);
+  // denizlik ve yağmur izi
+  g.fillStyle = '#bdb8ae'; g.fillRect(28, 87, 136, 5); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(28, 92, 136, 2);
+  gb.fillStyle = '#eee'; gb.fillRect(28, 87, 136, 5);
+  for (let i = 0; i < 14; i++) {
+    const x = 32 + rnd0() * 128, l = 6 + rnd0() * 8, gr = g.createLinearGradient(0, 92, 0, 92 + l);
+    gr.addColorStop(0, 'rgba(60,55,48,.22)'); gr.addColorStop(1, 'rgba(60,55,48,0)');
+    g.fillStyle = gr; g.fillRect(x, 92, 1.5 + rnd0() * 2, l);
+  }
+  bldBumpTex = rep(new THREE.CanvasTexture(cb), 1, 1, 4);
   return rep(srgb(new THREE.CanvasTexture(c)), 1, 1, 4);
 }
 const matGround = std(0xffffff, 1, 0, { map: detailTexture(), vertexColors: true, envMapIntensity: 0.35 });
 const roadTex = roadTexture();
+const ROAD_BUMP = !LITE;
 const roadMatOf = (f) => std(0xffffff, 0.9, 0, { map: roadTex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -f, polygonOffsetUnits: -f, envMapIntensity: 0.25 });
 const matArt = roadMatOf(1), matStr = roadMatOf(2);
+if (ROAD_BUMP && roadBumpTex) { for (const m of [matArt, matStr]) { m.bumpMap = roadBumpTex; m.bumpScale = 1.4; } }
 const matBld = std(0xffffff, 0.85, 0.05, { map: windowTexture(), vertexColors: true, envMapIntensity: 0.4, emissive: 0xffffff, emissiveMap: windowTexture(true), emissiveIntensity: 0 });
+if (!LITE && bldBumpTex) { matBld.bumpMap = bldBumpTex; matBld.bumpScale = 1.6; }
 const matProp = std(0xffffff, 0.9, 0, { vertexColors: true, flatShading: true, envMapIntensity: 0.4 });
 
 /* ---- Düşük çokgenli şablonlar (ağaç, ev, kaya, lamba) ---- */
