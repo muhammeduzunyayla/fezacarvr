@@ -29,6 +29,7 @@
     <li><b>A / X:</b> vites D ↔ R (dururken)</li>
     <li><b>B / Y:</b> koltuğa yeniden otur</li>
     <li>Direksiyonu tutmazsan <b>thumbstick</b> ile de dönersin</li>
+    <li>El yönü yanlışsa: <b>iki thumbstick'e birden bas</b>, sağ stick ile ayarla, tekrar iki stick'e bas (kaydeder)</li>
   </ul>
   <div style="margin-top:6px;opacity:.75">Bilgisayarda test: W/S gaz-fren, A/D direksiyon, R vites, C kamera.<br>Kasarsa adresin sonuna <b>?lite=1</b> ekle (gölgesiz hafif mod).</div>
 </div>
@@ -435,6 +436,46 @@ const mTrimW = std(0xf0f0f0, 0.35, 0.1);
 const mRim = std(0x9a9da3, 0.3, 1);
 const mTire = std(0x0b0b0b, 0.9);
 const mAccent = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const mSeat = std(0xffffff, 0.5, 0, { envMapIntensity: 0.55 });
+const mRimLeather = std(0xffffff, 0.45, 0, { envMapIntensity: 0.5 });
+const mStitch = std(0x9a9a9f, 0.6);
+function leatherTex(stitch) {
+  const c = mkCanvas(256, 256), g = c.getContext('2d');
+  g.fillStyle = '#1b1b1f';
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 18000; i++) {
+    g.fillStyle = rnd0() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.2)';
+    g.fillRect(rnd0() * 256, rnd0() * 256, 2, 2);
+  }
+  if (stitch) {
+    g.strokeStyle = 'rgba(210,210,215,0.55)';
+    g.lineWidth = 1.5;
+    g.setLineDash([6, 4]);
+    for (let k = -256; k <= 512; k += 64) {
+      g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 256, 256); g.stroke();
+      g.beginPath(); g.moveTo(k + 256, 0); g.lineTo(k, 256); g.stroke();
+    }
+  }
+  return rep(srgb(new THREE.CanvasTexture(c)), stitch ? 1 : 2, stitch ? 1 : 2, 4);
+}
+function rimTexture() {
+  const c = mkCanvas(256, 64), g = c.getContext('2d');
+  g.fillStyle = '#17171a';
+  g.fillRect(0, 0, 256, 64);
+  for (let i = 0; i < 2500; i++) {
+    g.fillStyle = rnd0() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.25)';
+    g.fillRect(rnd0() * 256, rnd0() * 64, 2, 2);
+  }
+  g.strokeStyle = 'rgba(235,235,235,0.85)';
+  g.lineWidth = 2;
+  g.setLineDash([7, 5]);
+  g.beginPath(); g.moveTo(0, 32); g.lineTo(256, 32); g.stroke();
+  return rep(srgb(new THREE.CanvasTexture(c)), 10, 1, 4);
+}
+mSeat.map = leatherTex(true);
+mLeather.map = leatherTex(false);
+mLeather.color.setHex(0xffffff);
+mRimLeather.map = rimTexture();
 
 function rbox(w, h, d, x, y, z, m, parent = car, r = 0.04, seg = 3) {
   const rr = Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001);
@@ -499,10 +540,10 @@ rbox(0.05, 0.14, 0.05, 0, 0.05, 0, mRim, lever, 0.02);
 
 // Koltuklar
 for (const sx of [-0.36, 0.36]) {
-  rbox(0.56, 0.14, 0.6, sx, 0.46, 0.3, mLeather, car, 0.06);
-  const back = rbox(0.54, 0.8, 0.18, sx, 0.84, 0.62, mLeather, car, 0.07);
+  rbox(0.56, 0.14, 0.6, sx, 0.46, 0.3, mSeat, car, 0.06);
+  const back = rbox(0.54, 0.8, 0.18, sx, 0.84, 0.62, mSeat, car, 0.07);
   back.rotation.x = 0.12;
-  rbox(0.28, 0.2, 0.1, sx, 1.3, 0.72, mLeather, car, 0.04);
+  rbox(0.28, 0.2, 0.1, sx, 1.3, 0.72, mSeat, car, 0.04);
 }
 
 // Tekerlekler
@@ -534,7 +575,7 @@ car.add(wheelPivot);
 const wheelSpin = new THREE.Group();
 wheelPivot.add(wheelSpin);
 {
-  wheelSpin.add(new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.027, 14, 44), mLeather));
+  wheelSpin.add(new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.027, 14, 44), mRimLeather));
   rbox(0.36, 0.05, 0.03, 0, 0, 0, mSoft, wheelSpin, 0.015);
   rbox(0.05, 0.17, 0.03, 0, -0.09, 0, mSoft, wheelSpin, 0.015);
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.05, 28), mSoft);
@@ -549,6 +590,73 @@ wheelPivot.add(wheelSpin);
   wheelSpin.add(logo);
   rbox(0.04, 0.07, 0.045, 0, 0.19, 0, mTrimW, wheelSpin, 0.015);   // 12 yönü işareti
 }
+
+/* ================= İç mekan detayları ================= */
+// Havalandırma ızgaraları
+function addVent(x, y, z, ry) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.set(0, ry, 0);
+  car.add(g);
+  rbox(0.15, 0.075, 0.03, 0, 0, 0, mSoft, g, 0.02);
+  for (let i = -2; i <= 2; i++) rbox(0.125, 0.004, 0.02, 0, i * 0.012, 0.012, mRim, g, 0.002);
+}
+addVent(-0.78, 0.93, -0.545, 0.5);
+addVent(0.78, 0.93, -0.545, -0.5);
+addVent(0.5, 0.93, -0.545, -0.25);
+
+// Klima paneli
+rbox(0.32, 0.07, 0.02, 0.12, 0.88, -0.548, mSoft, car, 0.01);
+for (const kx of [-0.02, 0.12, 0.26]) {
+  const k = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.02, 20).rotateX(Math.PI / 2), mRim);
+  k.position.set(kx, 0.88, -0.535);
+  car.add(k);
+}
+rbox(0.03, 0.02, 0.01, 0.12, 0.925, -0.54, new THREE.MeshBasicMaterial({ color: 0xff3b30 }), car, 0.004);
+
+// Gösterge paneli dikişi
+rbox(1.6, 0.004, 0.012, 0, 1.012, -0.6, mStitch, car, 0.002);
+
+// Kapı detayları
+const mGrille = std(0x0a0a0a, 0.8);
+for (const sx of [-1, 1]) {
+  const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.012, 24).rotateZ(Math.PI / 2), mGrille);
+  sp.position.set(sx * 0.845, 0.68, -0.3);
+  car.add(sp);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.006, 8, 28).rotateY(Math.PI / 2), mRim);
+  ring.position.set(sx * 0.84, 0.68, -0.3);
+  car.add(ring);
+  rbox(0.03, 0.03, 0.22, sx * 0.83, 0.86, 0.55, mRim, car, 0.012);              // kapı kolu
+  rbox(0.06, 0.03, 0.14, sx * 0.8, 0.975, 0.0, mSoft, car, 0.01);               // cam düğmeleri
+  for (let k = 0; k < 4; k++) rbox(0.015, 0.012, 0.025, sx * 0.8, 0.993, -0.045 + k * 0.03, mRim, car, 0.004);
+  rbox(0.012, 0.012, 2.0, sx * 0.838, 0.8, 0.1, mAccent, car, 0.004);           // LED şerit
+}
+
+// Güneşlikler ve iç lamba
+rbox(0.36, 0.02, 0.2, -0.45, 1.585, -0.12, mHead, car, 0.01);
+rbox(0.36, 0.02, 0.2, 0.45, 1.585, -0.12, mHead, car, 0.01);
+rbox(0.12, 0.02, 0.08, 0, 1.592, 0.45, mAccent, car, 0.01);
+
+// Arka koltuk, arka cam
+rbox(1.5, 0.14, 0.55, 0, 0.5, 1.25, mSeat, car, 0.06);
+{
+  const rb = rbox(1.5, 0.7, 0.14, 0, 0.85, 1.58, mSeat, car, 0.06);
+  rb.rotation.x = 0.1;
+  rbox(1.6, 0.04, 0.3, 0, 0.98, 1.68, mSoft, car, 0.01);
+  const rg = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.6, 0.6),
+    new THREE.MeshPhysicalMaterial({ color: 0x203040, transparent: true, opacity: 0.1, roughness: 0, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false })
+  );
+  rg.position.set(0, 1.3, 1.82);
+  car.add(rg);
+}
+
+// Pedallar (gaz ve fren, girdiyle hareket eder)
+const padGas = rbox(0.08, 0.17, 0.025, -0.24, 0.4, -0.83, mRim, car, 0.01);
+const padBrake = rbox(0.1, 0.13, 0.025, -0.4, 0.38, -0.83, mRim, car, 0.01);
+padGas.rotation.x = -0.6;
+padBrake.rotation.x = -0.6;
+rbox(0.12, 0.05, 0.2, -0.62, 0.34, -0.7, mSoft, car, 0.02);   // dinlenme pedalı
 
 /* ================= Ekranlar ================= */
 function dialAngle(f) { return (135 + 270 * Math.max(0, Math.min(1, f))) * Math.PI / 180; }
@@ -654,7 +762,7 @@ const S = {
   off: false, idx: startIdx, timing: false, visitedMid: true,
   lap: 0, lapT: 0, best: null
 };
-const MAXW = 2.4;
+const MAXW = 4.4;
 const ACC = 10, BRAKE = 22, MAXF = 55, MAXR = 12;
 
 function drawScreens(dt) {
@@ -689,6 +797,11 @@ function drawScreens(dt) {
   g.fillStyle = '#4ade80'; g.font = 'bold 30px system-ui, sans-serif';
   g.fillText(S.best !== null ? fmt(S.best) : '--', 16, 212);
   if (S.off) { g.fillStyle = '#ff5a52'; g.font = 'bold 22px system-ui, sans-serif'; g.fillText('PİST DIŞI', 16, 290); }
+  if (CAL.mode) {
+    g.fillStyle = '#ffd166'; g.font = 'bold 16px system-ui, sans-serif';
+    g.fillText('EL AYARI (sağ stick)', 16, 244);
+    g.fillText('roll ' + (CAL.roll * 57.3).toFixed(0) + '  pitch ' + (CAL.pitch * 57.3).toFixed(0), 16, 266);
+  }
   g.drawImage(mapBg, 206, 10);
   const [mx, my] = mapXY(S.x, S.z);
   g.save();
@@ -701,25 +814,147 @@ function drawScreens(dt) {
 }
 
 /* ================= Eller / kontrolcüler ================= */
+const skinMat = std(0xe0b79a, 0.65, 0, { envMapIntensity: 0.4 });
+const sleeveMat = std(0x2a2e35, 0.85, 0, { envMapIntensity: 0.3 });
+const capCache = {};
+function limbGeo(len, rad) {
+  const k = len + '_' + rad;
+  if (!capCache[k]) {
+    const g = new THREE.CapsuleGeometry(rad, len, 4, 8);
+    g.rotateX(-Math.PI / 2);
+    g.translate(0, 0, -len / 2);
+    capCache[k] = g;
+  }
+  return capCache[k];
+}
+
+// Parmaklı el: parmaklar -Z yönüne uzanır, avuç içi -Y yönüne bakar.
+function makeHand(side) {
+  const t = side === 'left' ? 1 : -1;               // başparmak: sol +X, sağ -X
+  const root = new THREE.Group();
+  rbox(0.085, 0.028, 0.09, 0, 0, -0.045, skinMat, root, 0.012);
+  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.03, 0.06, 12).rotateX(Math.PI / 2), skinMat);
+  wrist.position.z = 0.03;
+  root.add(wrist);
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.037, 0.09, 14).rotateX(Math.PI / 2), sleeveMat);
+  sleeve.position.z = 0.085;
+  root.add(sleeve);
+
+  const specs = [
+    [0.03, [0.042, 0.026, 0.02], 0.0095],
+    [0.01, [0.047, 0.03, 0.022], 0.01],
+    [-0.01, [0.043, 0.027, 0.02], 0.0095],
+    [-0.03, [0.034, 0.021, 0.017], 0.0085]
+  ];
+  const fingers = specs.map(([x, lens, rad]) => {
+    const base = new THREE.Group();
+    base.position.set(t * x, 0, -0.09);
+    root.add(base);
+    const joints = [];
+    let cur = base;
+    lens.forEach((L, i) => {
+      const j = new THREE.Group();
+      if (i) j.position.z = -lens[i - 1];
+      cur.add(j);
+      joints.push(j);
+      j.add(new THREE.Mesh(limbGeo(L, rad * (1 - 0.08 * i)), skinMat));
+      cur = j;
+    });
+    return joints;
+  });
+
+  const tb = new THREE.Group();
+  tb.position.set(t * 0.043, -0.004, -0.025);
+  root.add(tb);
+  const tj = [];
+  {
+    const lens = [0.034, 0.028, 0.022];
+    let cur = tb;
+    lens.forEach((L, i) => {
+      const j = new THREE.Group();
+      if (i) j.position.z = -lens[i - 1];
+      cur.add(j);
+      tj.push(j);
+      j.add(new THREE.Mesh(limbGeo(L, 0.0105 * (1 - 0.08 * i)), skinMat));
+      cur = j;
+    });
+  }
+  function apply(idx, fist, th) {
+    const cs = [idx, fist, fist, fist];
+    fingers.forEach((js, k) => {
+      const c = cs[k];
+      js[0].rotation.x = -c * 1.3;
+      js[1].rotation.x = -c * 1.6;
+      js[2].rotation.x = -c * 1.0;
+    });
+    tb.rotation.y = -t * 0.61 + t * th * 0.55;
+    tj[0].rotation.x = -th * 0.5;
+    tj[1].rotation.x = -th * 0.9;
+    tj[2].rotation.x = -th * 0.6;
+  }
+  apply(0, 0, 0.2);
+  return { root, apply };
+}
+
 const hands = { left: null, right: null };
+const CAL = (() => {
+  try { return Object.assign({ pitch: 0, roll: 0 }, JSON.parse(localStorage.getItem('fezaCal') || '{}')); }
+  catch (e) { return { pitch: 0, roll: 0 }; }
+})();
+CAL.mode = false;
+function saveCal() { try { localStorage.setItem('fezaCal', JSON.stringify({ pitch: CAL.pitch, roll: CAL.roll })); } catch (e) { /* önemsiz */ } }
+let calHeld = false;
+let rumbleT = 0;
+const HOLD_R = 0.19;
+const _eul = new THREE.Euler();
+const _m4 = new THREE.Matrix4();
+const _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1);
+
+// Boştaki el: kontrolcünün (grip) üstünde
+function placeFree(h) {
+  const base = h.side === 'left' ? Math.PI / 2 : -Math.PI / 2;
+  h.hand.root.position.set(0, 0, 0.045);
+  h.hand.root.quaternion.setFromEuler(_eul.set(CAL.pitch, 0, base + CAL.roll, 'ZXY'));
+  h.grip.add(h.hand.root);
+}
+// Direksiyonu tutan el: jantın üstünde, parmaklar jantı sarar
+function placeHold(h) {
+  const c = Math.cos(h.rimAngle), s = Math.sin(h.rimAngle);
+  _X.set(s, -c, 0);
+  _Y.set(c, s, 0);
+  h.hand.root.quaternion.setFromRotationMatrix(_m4.makeBasis(_X, _Y, _Z));
+  h.hand.root.position.set(HOLD_R * c + c * 0.036, HOLD_R * s + s * 0.036, 0.09);
+  wheelSpin.add(h.hand.root);
+}
+
+function buzz(h, strength, ms) {
+  try {
+    const gp = h.src && h.src.gamepad;
+    if (!gp) return;
+    if (gp.hapticActuators && gp.hapticActuators[0] && gp.hapticActuators[0].pulse) gp.hapticActuators[0].pulse(strength, ms);
+    else if (gp.vibrationActuator && gp.vibrationActuator.playEffect) gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength });
+  } catch (e) { /* titreşim yoksa geç */ }
+}
+
 for (let i = 0; i < 2; i++) {
   const grip = renderer.xr.getControllerGrip(i);
-  const geo = new THREE.CapsuleGeometry(0.03, 0.09, 4, 10);
-  geo.rotateX(Math.PI / 2);
-  geo.translate(0, 0, 0.03);
-  const mesh = new THREE.Mesh(geo, std(0xdcc7b4, 0.6));
-  grip.add(mesh);
-  grip.userData.mesh = mesh;
   grip.addEventListener('connected', (e) => {
     const src = e.data;
     if (!src || !src.handedness || src.handedness === 'none') return;
-    grip.userData.src = src;
-    hands[src.handedness] = { grip, src, holding: false, start: 0, startSteer: 0, prevA: false, prevB: false };
+    const side = src.handedness;
+    if (hands[side]) hands[side].hand.root.removeFromParent();
+    const h = { grip, src, side, hand: makeHand(side), holding: false, rimAngle: 0, last: 0, prevA: false, prevB: false, sPressed: false, idx: 0, fist: 0, thumb: 0.2 };
+    placeFree(h);
+    grip.userData.h = h;
+    hands[side] = h;
   });
   grip.addEventListener('disconnected', () => {
-    const src = grip.userData.src;
-    if (src && hands[src.handedness] && hands[src.handedness].grip === grip) hands[src.handedness] = null;
-    grip.userData.src = null;
+    const h = grip.userData.h;
+    if (h) {
+      h.hand.root.removeFromParent();
+      if (hands[h.side] === h) hands[h.side] = null;
+      grip.userData.h = null;
+    }
   });
   rig.add(grip);
   rig.add(renderer.xr.getController(i));
@@ -732,6 +967,19 @@ function handOnWheel(h) {
   return { a: Math.atan2(_v.y, _v.x), r: Math.hypot(_v.x, _v.y), z: _v.z };
 }
 const wrap = (d) => { while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
+
+// Bilgisayarda test: ?debug=1 iki eli direksiyona koyar, bir de boşta el gösterir
+const DEBUG = new URLSearchParams(location.search).has('debug');
+if (DEBUG) {
+  const hl = { hand: makeHand('left'), rimAngle: 150 * Math.PI / 180 };
+  const hr = { hand: makeHand('right'), rimAngle: 30 * Math.PI / 180 };
+  for (const hh of [hl, hr]) { hh.hand.apply(0.65, 0.65, 0.45); placeHold(hh); }
+  const hf = makeHand('left');
+  hf.apply(0.1, 0.35, 0.3);
+  hf.root.position.set(0.0, 1.05, -0.15);
+  car.add(hf.root);
+  window.__dbg = { camera, rig };
+}
 
 /* ================= Klavye ================= */
 const keys = {};
@@ -816,14 +1064,24 @@ function readInputs(dt) {
       if (!h || !h.src || !h.src.gamepad) continue;
       const gp = h.src.gamepad, b = gp.buttons;
       const trig = b[0] ? b[0].value : 0;
+      const sqv = b[1] ? b[1].value : 0;
       const sq = !!(b[1] && b[1].pressed);
       if (side === 'right') throttle = trig; else brake = trig;
 
-      const ax = gp.axes.length >= 4 ? gp.axes[2] : (gp.axes[0] || 0);
-      if (Math.abs(ax) > 0.15) stick = ax;
+      const four = gp.axes.length >= 4;
+      const ax = four ? gp.axes[2] : (gp.axes[0] || 0);
+      const ay = four ? gp.axes[3] : (gp.axes[1] || 0);
+      if (CAL.mode && side === 'right') {
+        CAL.roll += ax * dt * 1.2;
+        CAL.pitch += ay * dt * 1.2;
+        for (const s2 of ['left', 'right']) if (hands[s2] && !hands[s2].holding) placeFree(hands[s2]);
+      } else if (Math.abs(ax) > 0.15) {
+        stick = ax;
+      }
+      h.sPressed = !!(b[3] && b[3].pressed);
 
       const aPressed = !!(b[4] && b[4].pressed);
-      if (aPressed && !h.prevA) toggleGear();
+      if (aPressed && !h.prevA) { toggleGear(); buzz(h, 0.3, 30); }
       h.prevA = aPressed;
       const bPressed = !!(b[5] && b[5].pressed);
       if (bPressed && !h.prevB) recenter();
@@ -831,31 +1089,55 @@ function readInputs(dt) {
 
       if (sq && !h.holding) {
         const p = handOnWheel(h);
-        if (p.r > 0.06 && p.r < 0.34 && Math.abs(p.z) < 0.22) { h.holding = true; rebase = true; }
+        if (p.r > 0.03 && p.r < 0.42 && Math.abs(p.z) < 0.3) {
+          h.holding = true;
+          rebase = true;
+          h.rimAngle = p.a + S.steer;     // jantın üstündeki sabit nokta
+          placeHold(h);
+          buzz(h, 0.5, 45);
+        }
       } else if (!sq && h.holding) {
-        h.holding = false; rebase = true;
+        h.holding = false;
+        rebase = true;
+        placeFree(h);
       }
-      h.grip.userData.mesh.material.color.setHex(h.holding ? 0xffd166 : 0xdcc7b4);
+
+      // Parmak pozu: işaret = tetik, diğerleri = grip, başparmak = tuşlara dokunma
+      const thumbOn = [3, 4, 5].some(k => b[k] && (b[k].touched || b[k].pressed));
+      let ti = trig, tf = sqv, tt = thumbOn ? 0.75 : 0.15;
+      if (h.holding) { ti = 0.65; tf = 0.65; tt = 0.45; }
+      h.idx += (ti - h.idx) * 0.4;
+      h.fist += (tf - h.fist) * 0.4;
+      h.thumb += (tt - h.thumb) * 0.4;
+      h.hand.apply(h.idx, h.fist, h.thumb);
     }
+
+    // İki thumbstick'e birden basılırsa el ayarı modu açılır/kapanır
+    const both = !!(hands.left && hands.right && hands.left.sPressed && hands.right.sPressed);
+    if (both && !calHeld) { CAL.mode = !CAL.mode; if (!CAL.mode) saveCal(); }
+    calHeld = both;
+
     const holders = ['left', 'right'].map(s => hands[s]).filter(h => h && h.holding);
-    if (rebase) {
-      for (const h of holders) { h.start = handOnWheel(h).a; h.startSteer = S.steer; }
-    }
+    if (rebase) for (const h of holders) h.last = handOnWheel(h).a;
     if (holders.length) {
       holdingAny = true;
       let sum = 0;
-      for (const h of holders) sum += wrap(handOnWheel(h).a - h.start);
-      S.steer = Math.max(-MAXW, Math.min(MAXW, holders[0].startSteer - sum / holders.length));
+      for (const h of holders) {
+        const a = handOnWheel(h).a;
+        sum += wrap(a - h.last);
+        h.last = a;
+      }
+      S.steer = Math.max(-MAXW, Math.min(MAXW, S.steer - sum / holders.length));
     }
-    target = stick * 1.3;
+    target = stick * MAXW * 0.55;
   } else {
     throttle = (keys.ArrowUp || keys.KeyW) ? 1 : 0;
     brake = (keys.ArrowDown || keys.KeyS) ? 1 : 0;
-    target = (((keys.ArrowRight || keys.KeyD) ? 1 : 0) - ((keys.ArrowLeft || keys.KeyA) ? 1 : 0)) * 1.3;
+    target = (((keys.ArrowRight || keys.KeyD) ? 1 : 0) - ((keys.ArrowLeft || keys.KeyA) ? 1 : 0)) * MAXW * 0.55;
   }
 
   if (!holdingAny) {
-    const rate = (target === 0 ? 2.5 : 3.5) * dt;
+    const rate = (target === 0 ? 4.5 : 5.5) * dt;
     S.steer += Math.max(-rate, Math.min(rate, target - S.steer));
   }
   return { throttle, brake };
@@ -871,6 +1153,13 @@ function physics(inp, dt) {
   }
   const n = nearest(S.x, S.z);
   S.off = n.d > ROAD_W / 2 + 0.8;
+  if (S.off && Math.abs(S.v) > 2 && renderer.xr.isPresenting) {
+    rumbleT -= dt;
+    if (rumbleT <= 0) {
+      rumbleT = 0.1;
+      for (const sd of ['left', 'right']) if (hands[sd]) buzz(hands[sd], Math.min(0.6, 0.15 + Math.abs(S.v) * 0.015), 60);
+    }
+  }
   S.v -= S.v * (0.22 + (S.off ? 0.7 : 0)) * dt;
   if (inp.throttle === 0 && inp.brake === 0 && Math.abs(S.v) < 0.5) S.v *= (1 - 4 * dt);
   S.v = Math.max(-MAXR, Math.min(MAXF, S.v));
@@ -910,6 +1199,8 @@ function physics(inp, dt) {
   for (const p of frontPivots) p.rotation.y = -delta;
   wheelSpin.rotation.z = -S.steer;
   lever.position.z = S.gear > 0 ? -0.25 : -0.05;
+  padGas.rotation.x = -0.6 - 0.35 * inp.throttle;
+  padBrake.rotation.x = -0.6 - 0.35 * inp.brake;
 }
 
 car.traverse((o) => { if (o.isMesh) o.castShadow = true; });
