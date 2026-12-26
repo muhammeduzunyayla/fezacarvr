@@ -31,6 +31,7 @@
     <li>Direksiyonu tutmazsan <b>thumbstick</b> ile de dönersin</li>
     <li><b>Sol stick:</b> radyo (sağ-sol kanal, yukarı-aşağı ses), kısa basınca aç/kapa</li>
     <li><b>Sağ stick:</b> korna (bilgisayarda H)</li>
+    <li><b>Sol stick 1 sn basılı:</b> hava durumu (otomatik / açık / yağmur / kar), bilgisayarda K. Saat için N.</li>
     <li><b>B veya Y basılı tut (1,5 sn):</b> başlangıç noktasına dön (bilgisayarda P)</li>
     <li>El yönü yanlışsa: <b>iki thumbstick'e 1 sn basılı tut</b>, sağ stick ile ayarla, tekrar 1 sn basılı tut (kaydeder)</li>
   </ul>
@@ -78,7 +79,9 @@ su.sunPosition.value.copy(sunDir);
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(scene).texture;   // gökyüzünden ışık ve yansıma
 
-scene.add(new THREE.HemisphereLight(0xbcd4ff, 0x4a5a3a, 0.35));
+const hemi = new THREE.HemisphereLight(0xbcd4ff, 0x4a5a3a, 0.35);
+scene.add(hemi);
+const sunLightDir = new THREE.Vector3().copy(sunDir);
 const sun = new THREE.DirectionalLight(0xffe2bd, 2.8);
 sun.castShadow = !LITE;
 sun.shadow.mapSize.set(2048, 2048);
@@ -217,10 +220,11 @@ function roadTexture() {
   g.fillRect(256 - 4, 0, 8, 170);
   return rep(srgb(new THREE.CanvasTexture(c)), 1, 1, 8);
 }
-function windowTexture() {
+function windowTexture(emit) {
   const c = mkCanvas(192, 112), g = c.getContext('2d');
-  g.fillStyle = '#cfcac1';
+  g.fillStyle = emit ? '#000' : '#cfcac1';
   g.fillRect(0, 0, 192, 112);
+  if (emit) { g.fillStyle = '#c98a4a'; g.fillRect(36, 20, 58, 62); g.fillRect(98, 20, 58, 62); return rep(srgb(new THREE.CanvasTexture(c)), 1, 1, 4); }
   for (let i = 0; i < 400; i++) { g.fillStyle = 'rgba(0,0,0,.04)'; g.fillRect(rnd0() * 192, rnd0() * 112, 2, 2); }
   const gl = g.createLinearGradient(0, 18, 0, 84);
   gl.addColorStop(0, '#7f9bb8'); gl.addColorStop(1, '#1f2c3a');
@@ -234,7 +238,7 @@ const matGround = std(0xffffff, 1, 0, { map: detailTexture(), vertexColors: true
 const roadTex = roadTexture();
 const roadMatOf = (f) => std(0xffffff, 0.9, 0, { map: roadTex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -f, polygonOffsetUnits: -f, envMapIntensity: 0.25 });
 const matArt = roadMatOf(1), matStr = roadMatOf(2);
-const matBld = std(0xffffff, 0.85, 0.05, { map: windowTexture(), vertexColors: true, envMapIntensity: 0.4 });
+const matBld = std(0xffffff, 0.85, 0.05, { map: windowTexture(), vertexColors: true, envMapIntensity: 0.4, emissive: 0xffffff, emissiveMap: windowTexture(true), emissiveIntensity: 0 });
 const matProp = std(0xffffff, 0.9, 0, { vertexColors: true, flatShading: true, envMapIntensity: 0.4 });
 
 /* ---- Düşük çokgenli şablonlar (ağaç, ev, kaya, lamba) ---- */
@@ -274,6 +278,14 @@ const TPL = {
     { geo: new THREE.BoxGeometry(0.55, 0.1, 0.26).translate(1.55, 7.08, 0), color: 0xfff2d0 }
   ])
 };
+
+const glowTex = (() => {
+  const c = mkCanvas(64, 64), g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return srgb(new THREE.CanvasTexture(c));
+})();
+const lampGlowMat = new THREE.PointsMaterial({ map: glowTex, color: 0xffd9a0, size: 6, sizeAttenuation: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 
 class MB {
   constructor() { this.p = []; this.n = []; this.c = []; this.u = []; }
@@ -498,6 +510,7 @@ function* makeChunk(cx, cz) {
       }
     }
     yield; if (!alive()) return;
+    const lampPts = [];
     // sokak lambaları
     for (let k = -6; k <= 6; k++) {
       const hw = k % 6 === 0 ? 10 : 6;
@@ -507,6 +520,7 @@ function* makeChunk(cx, cz) {
           const side = (Math.round((z - 25) / 50) + k) % 2 ? 1 : -1, wx = k * STREET + side * (hw + 1.2);
           props.tpl(TPL.lamp, wx - ox, terrainH(wx, z), z - oz, 1, side > 0 ? Math.PI : 0, [1, 1, 1]);
           circ.push(wx, z, 0.25);
+          lampPts.push(wx - ox + (side > 0 ? -1.55 : 1.55), terrainH(wx, z) + 7.0, z - oz);
         }
       }
       if (k * STREET > oz - 12 && k * STREET < z1 + 12) {
@@ -515,8 +529,16 @@ function* makeChunk(cx, cz) {
           const side = (Math.round((x - 25) / 50) + k) % 2 ? 1 : -1, wz = k * STREET + side * (hw + 1.2);
           props.tpl(TPL.lamp, x - ox, terrainH(x, wz), wz - oz, 1, side > 0 ? Math.PI / 2 : -Math.PI / 2, [1, 1, 1]);
           circ.push(x, wz, 0.25);
+          lampPts.push(x - ox, terrainH(x, wz) + 7.0, wz - oz + (side > 0 ? -1.55 : 1.55));
         }
       }
+    }
+    if (lampPts.length) {
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute('position', new THREE.Float32BufferAttribute(lampPts, 3));
+      const pts = new THREE.Points(lg, lampGlowMat);
+      pts.matrixAutoUpdate = false; pts.frustumCulled = true;
+      grp.add(pts); geos.push(lg);
     }
   }
 
@@ -1140,7 +1162,8 @@ function drawScreens(dt) {
   if (S.off) { g.fillStyle = '#ff5a52'; g.fillText('YOL DIŞI', 16, 250); }
   else if (S.air) { g.fillStyle = '#7dd3fc'; g.fillText('HAVADA', 16, 250); }
   g.fillStyle = '#556070'; g.font = '13px system-ui, sans-serif';
-  g.fillText('Sağ stick: korna', 16, 290);
+  g.fillText(envLabel() + '  [' + WMODES[ENV.mode] + ']', 16, 272);
+  g.fillText('Sağ stick: korna  |  Sol stick 1 sn: hava', 16, 290);
   g.fillText('B/Y basılı tut: başa dön', 16, 306);
   if (CAL.mode) {
     g.fillStyle = '#ffd166'; g.font = 'bold 15px system-ui, sans-serif';
@@ -1308,7 +1331,7 @@ const wrap = (d) => { while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TA
 
 // Bilgisayarda test: ?debug=1 iki eli direksiyona koyar, bir de boşta el gösterir
 /* ================= Trafik, trafik ışıkları ve yayalar ================= */
-const NPC_MAX = LITE ? 14 : 26, PED_MAX = LITE ? 10 : 22;
+const NPC_MAX = LITE ? 7 : 12, PED_MAX = LITE ? 10 : 22;
 const PAINTS = [0xf2f2f2, 0xc8ccd2, 0xb3202a, 0x2c5fa8, 0xf0c419, 0x2f7d4a, 0xe07b1a, 0x4a4f57, 0x1b2a4a, 0x7a1f35];
 
 function partGeo(list) {
@@ -1381,8 +1404,8 @@ pedTorso.setColorAt(0, new THREE.Color(1, 1, 1)); pedHead.setColorAt(0, new THRE
 
 // Trafik ışıkları (direkler ve lambalar tek çizimde)
 const LIGHT_N = 48;
-const lightPoles = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 5.0, 0.16).translate(0, 2.5, 0), std(0x2c2f34, 0.6, 0.4), LIGHT_N);
-const lightHeads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.95, 0.32).translate(0, 5.1, 0), new THREE.MeshBasicMaterial({ color: 0xffffff }), LIGHT_N);
+const lightPoles = new THREE.InstancedMesh(mergeGeometries([new THREE.BoxGeometry(0.18, 5.2, 0.18).translate(0, 2.6, 0), new THREE.BoxGeometry(0.5, 1.0, 0.36).translate(0, 5.5, 0)]), std(0x24272c, 0.6, 0.4), LIGHT_N);
+const lightHeads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.34, 0.06).translate(0, 5.5, 0.2), new THREE.MeshBasicMaterial({ color: 0xffffff }), LIGHT_N);
 for (const o of [lightPoles, lightHeads]) { o.frustumCulled = false; o.count = 0; scene.add(o); }
 lightHeads.setColorAt(0, new THREE.Color(1, 1, 1));
 const LC = { g: new THREE.Color(0x28e060), y: new THREE.Color(0xffc933), r: new THREE.Color(0xff3030) };
@@ -1490,10 +1513,10 @@ function updateLights() {
   const px = S.x, pz = S.z;
   const list = [];
   const a0 = Math.round(px / STREET), b0 = Math.round(pz / STREET);
-  for (let a = a0 - 2; a <= a0 + 2; a++) for (let b = b0 - 2; b <= b0 + 2; b++) {
-    if (Math.abs(a) > 6 || Math.abs(b) > 6) continue;
+  for (let a = a0 - 4; a <= a0 + 4; a++) for (let b = b0 - 4; b <= b0 + 4; b++) {
+    if (Math.abs(a) > 6 || Math.abs(b) > 6 || a % 3 !== 0 || b % 3 !== 0) continue;
     const d = Math.hypot(a * STREET - px, b * STREET - pz);
-    if (d < 170) list.push({ a, b, d });
+    if (d < 300) list.push({ a, b, d });
   }
   list.sort((p, q) => p.d - q.d);
   let n = 0;
@@ -1502,9 +1525,9 @@ function updateLights() {
     const X = it.a * STREET, Z = it.b * STREET;
     const hwX = it.a % 6 === 0 ? hwArt(it.a / 6) : 6, hwZ = it.b % 6 === 0 ? hwArt(it.b / 6) : 6;
     const ns = lightState(0, it.a, it.b), ew = lightState(1, it.a, it.b);
-    const defs = [
-      [X + hwX + 1.5, Z + hwZ + 1.5, 0, ns], [X - hwX - 1.5, Z - hwZ - 1.5, Math.PI, ns],
-      [X - hwX - 1.5, Z + hwZ + 1.5, Math.PI / 2, ew], [X + hwX + 1.5, Z - hwZ - 1.5, -Math.PI / 2, ew]
+    const o = 3.2, defs = [
+      [X + hwX + o, Z + hwZ + o, 0, ns], [X - hwX - o, Z - hwZ - o, Math.PI, ns],
+      [X - hwX - o, Z + hwZ + o, Math.PI / 2, ew], [X + hwX + o, Z - hwZ - o, -Math.PI / 2, ew]
     ];
     for (const [x, z, yaw, st] of defs) {
       _dm.position.set(x, terrainH(x, z), z); _dm.rotation.set(0, yaw, 0); _dm.scale.set(1, 1, 1); _dm.updateMatrix();
@@ -1560,10 +1583,12 @@ function updateTraffic(dt) {
       if (Math.abs(g) <= CITY) {
         const dI = (g - c.t) * c.dir;
         const gi = g / STREET, bi = Math.round(base / STREET);
+        if (gi % 3 !== 0 || bi % 3 !== 0) { /* ışıksız kavşak */ } else {
         const cross = g % ART === 0 ? hwArt(g / ART) : 6;
         const stopD = dI - cross - 2;
         const state = c.ax === 0 ? lightState(0, bi, gi) : lightState(1, gi, bi);
         if (stopD > -1 && (state === 2 || (state === 1 && stopD > 10))) vt = Math.min(vt, Math.sqrt(2 * 3.2 * Math.max(0, stopD)));
+        }
       }
     }
     c.v += Math.max(-7 * dt, Math.min(2.8 * dt, vt - c.v));
@@ -1660,6 +1685,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') toggleGear();
   if (e.code === 'KeyC') { chase = !chase; setDesktopView(); }
   if (e.code === 'KeyP') respawn();
+  if (e.code === 'KeyK') weatherCycle();
+  if (e.code === 'KeyN') todNext();
   if (e.code === 'KeyH') S.horn = true;
   if (e.code === 'KeyM') radioToggle();
   if (e.code === 'Period') radioStep(1);
@@ -1777,6 +1804,7 @@ function initSound(ctx) {
   SND.wind = bed(ctx, 'bandpass', 800, 0.6);
   SND.screech = bed(ctx, 'bandpass', 1700, 5);
   SND.gravel = bed(ctx, 'lowpass', 900, 0.7);
+  SND.rain = bed(ctx, 'bandpass', 3200, 0.5);
   const hg = ctx.createGain();
   hg.gain.value = 0;
   const hlp = ctx.createBiquadFilter();
@@ -1862,6 +1890,7 @@ function updateSound(dt) {
   SND.screech.f.frequency.setTargetAtTime(1500 + 500 * S.slip, t, 0.05);
   SND.gravel.g.gain.setTargetAtTime(S.off ? Math.min(0.14, kmh * 0.004) : 0, t, 0.1);
   SND.horn.gain.setTargetAtTime(S.horn ? 0.2 : 0, t, 0.015);
+  SND.rain.g.gain.setTargetAtTime(ENV.rain * 0.16, t, 0.3);
 
   // Gaz kesince egzoz patlaması
   SND.popCool -= dt;
@@ -1989,8 +2018,9 @@ function readInputs(dt) {
       if (sp) h.sHold += dt;
       else {
         if (side === 'left' && h.sHold > 0 && h.sHold < 0.5 && !(hands.right && hands.right.sPressed)) radioToggle();
-        h.sHold = 0;
+        h.sHold = 0; h.wDone = false;
       }
+      if (side === 'left' && sp && h.sHold > 1.0 && !h.wDone && !(hands.right && hands.right.sPressed)) { weatherCycle(); h.wDone = true; buzz(h, 0.5, 60); }
       h.sPressed = sp;
       if (side === 'right') S.horn = sp && !(hands.left && hands.left.sPressed);
 
@@ -2062,6 +2092,7 @@ function readInputs(dt) {
 }
 
 /* ================= Fizik (dinamik bisiklet modeli + otomatik vites + arazi + çarpışma) ================= */
+let GRIPK = 1;
 const PHY = { m: 1400, Iz: 2300, a: 1.5, b: 1.7, R: 0.33, fin: 3.4, ratios: [0, 3.6, 2.2, 1.55, 1.15, 0.9, 0.72], rev: 3.4, CdA: 0.62, rho: 1.2, Cf: 150000, Cr: 175000, muRoad: 1.55, muOff: 0.6, muPave: 1.3 };
 const GRAV = 9.81;
 const FZF = PHY.m * GRAV * PHY.b / (PHY.a + PHY.b);
@@ -2151,13 +2182,14 @@ function physics(inp, dt) {
   if (ri.m < 0.6) { S.surf = 0; mu = PHY.muRoad; S.off = false; }
   else if (inCity(S.x, S.z)) { S.surf = 1; mu = PHY.muPave; S.off = false; }
   else { S.surf = 2; mu = PHY.muOff; S.off = true; }
+  mu *= GRIPK;
   if (S.air) mu *= 0.03;
 
   // Direksiyon -> tekerlek açısı (lastik tutuş sınırını aşmaz)
   const sn = S.steer / MAXW;
   const shape = sn;
   const spd = Math.abs(S.vx);
-  const ayl = PHY.muRoad * GRAV * 0.85;
+  const ayl = PHY.muRoad * GRIPK * GRAV * 0.85;
   const Kus = (PHY.m / (PHY.a + PHY.b)) * (PHY.b / PHY.Cf - PHY.a / PHY.Cr);
   const dMax = Math.min(0.55, (PHY.a + PHY.b) * ayl / (spd * spd + 1) + Kus * ayl);
   const rack = 3.2 * dt;
@@ -2289,10 +2321,255 @@ function physics(inp, dt) {
   }
 }
 
+/* ================= Gün/gece, hava (yağmur, kar), silecek, farlar ================= */
+const WX_DROPS = !new URLSearchParams(location.search).has('nodrops');
+const ENV = { tod: 0.56, todAuto: true, mode: 0, rain: 0, snow: 0, cloud: 0.15, wet: 0, cover: 0, drops: 0, wipeP: 0, wipeOn: false, fogK: 1, night: 0, dayF: 1, grip: 1 };
+const WMODES = ['OTOMATİK', 'AÇIK', 'YAĞMUR', 'KAR'];
+const WSEQ = [['clear', 70], ['rain', 110], ['clear', 90], ['snow', 120], ['clear', 120]];
+let wsi = 0, wst = 0;
+const TOD_PRESETS = [0.33, 0.5, 0.73, 0.9, 0.08];
+let todPi = 0;
+function weatherCycle() { ENV.mode = (ENV.mode + 1) % 4; wsi = 0; wst = 0; }
+function todNext() { ENV.todAuto = false; todPi = (todPi + 1) % TOD_PRESETS.length; ENV.tod = TOD_PRESETS[todPi]; }
+function envLabel() {
+  const hh = Math.floor(ENV.tod * 24), mm = Math.floor((ENV.tod * 24 - hh) * 60);
+  const w = ENV.snow > 0.3 ? 'KAR' : ENV.rain > 0.3 ? 'YAĞMUR' : ENV.cloud > 0.6 ? 'BULUTLU' : 'AÇIK';
+  return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') + '  ' + w;
+}
+
+// yıldızlar ve ay
+const starGeo = new THREE.BufferGeometry();
+{
+  const a = [];
+  for (let i = 0; i < 700; i++) {
+    const u = Math.random(), v = Math.random() * 0.95 + 0.05, th = u * TAU, ph = Math.acos(v);
+    a.push(Math.sin(ph) * Math.cos(th) * 4500, Math.cos(ph) * 4500, Math.sin(ph) * Math.sin(th) * 4500);
+  }
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+}
+const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false });
+const stars = new THREE.Points(starGeo, starMat);
+stars.frustumCulled = false;
+scene.add(stars);
+const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xdfe8ff, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+moon.scale.set(380, 380, 1);
+scene.add(moon);
+
+// far ışığı
+const headL = new THREE.SpotLight(0xfff1d6, 0, 95, 0.62, 0.6, 1.3);
+headL.position.set(0, 0.8, -1.9);
+headL.target.position.set(0, -0.2, -28);
+car.add(headL, headL.target);
+
+// parlayan sokak lambaları (additive) ve trafik farları
+const npcGlowGeo = new THREE.BufferGeometry();
+const npcGlowPos = new Float32Array(NPC_MAX * 4 * 3), npcGlowCol = new Float32Array(NPC_MAX * 4 * 3);
+npcGlowGeo.setAttribute('position', new THREE.BufferAttribute(npcGlowPos, 3).setUsage(THREE.DynamicDrawUsage));
+npcGlowGeo.setAttribute('color', new THREE.BufferAttribute(npcGlowCol, 3).setUsage(THREE.DynamicDrawUsage));
+npcGlowGeo.setDrawRange(0, 0);
+const npcGlowMat = new THREE.PointsMaterial({ map: glowTex, size: 2.2, sizeAttenuation: true, vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+const npcGlow = new THREE.Points(npcGlowGeo, npcGlowMat);
+npcGlow.frustumCulled = false;
+scene.add(npcGlow);
+
+// yağmur ve kar parçacıkları
+const RAIN_N = LITE ? 700 : 1500, SNOW_N = LITE ? 600 : 1200, WBOX = [36, 24, 36];
+const wxU = { uT: { value: 0 }, uC: { value: new THREE.Vector3() }, uRel: { value: new THREE.Vector3(0, -12, 0) } };
+const seedAttr = (n, per) => { const a = new Float32Array(n * per * 3); for (let i = 0; i < n; i++) { const x = Math.random(), y = Math.random(), z = Math.random(); for (let k = 0; k < per; k++) a.set([x, y, z], (i * per + k) * 3); } return new THREE.BufferAttribute(a, 3); };
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', seedAttr(RAIN_N, 2));
+rainGeo.setAttribute('endf', new THREE.BufferAttribute(Float32Array.from({ length: RAIN_N * 2 }, (_, i) => i % 2), 1));
+const rainMat = new THREE.ShaderMaterial({
+  uniforms: { ...wxU, uA: { value: 0 }, uFall: { value: 14 } },
+  vertexShader: `uniform float uT; uniform vec3 uC; uniform vec3 uRel; uniform float uFall; attribute float endf; varying float vA;
+    void main(){ vec3 box=vec3(${WBOX[0]}.,${WBOX[1]}.,${WBOX[2]}.); vec3 p=position*box + vec3(0.,-uFall*uT,0.);
+      vec3 q=mod(p-uC,box)-box*0.5; vec3 w=uC+q; vec3 d=normalize(uRel); w-=d*endf*0.55;
+      vA=(1.-smoothstep(0.55,1.,length(q.xz)/(box.x*0.5)))*(1.-endf*0.6);
+      gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
+  fragmentShader: `uniform float uA; varying float vA; void main(){ gl_FragColor=vec4(0.72,0.8,0.9,uA*vA*0.55); }`,
+  transparent: true, depthWrite: false, fog: false
+});
+const rain = new THREE.LineSegments(rainGeo, rainMat);
+rain.frustumCulled = false; rain.visible = false;
+scene.add(rain);
+const snowGeo = new THREE.BufferGeometry();
+snowGeo.setAttribute('position', seedAttr(SNOW_N, 1));
+const snowMat = new THREE.ShaderMaterial({
+  uniforms: { ...wxU, uA: { value: 0 } },
+  vertexShader: `uniform float uT; uniform vec3 uC; varying float vA;
+    void main(){ vec3 box=vec3(${WBOX[0]}.,${WBOX[1]}.,${WBOX[2]}.); vec3 p=position*box + vec3(0.,-1.7*uT,0.);
+      p.x+=sin(uT*0.9+position.y*40.)*0.6; p.z+=cos(uT*0.7+position.x*40.)*0.6;
+      vec3 q=mod(p-uC,box)-box*0.5; vec4 mv=viewMatrix*vec4(uC+q,1.);
+      vA=1.-smoothstep(0.5,1.,length(q.xz)/(box.x*0.5));
+      gl_PointSize=clamp(260.*(0.05+position.z*0.04)/-mv.z,1.5,12.); gl_Position=projectionMatrix*mv; }`,
+  fragmentShader: `uniform float uA; varying float vA; void main(){ float d=length(gl_PointCoord-0.5); if(d>0.5) discard; gl_FragColor=vec4(1.,1.,1.,uA*vA*smoothstep(0.5,0.2,d)); }`,
+  transparent: true, depthWrite: false, fog: false
+});
+const snow = new THREE.Points(snowGeo, snowMat);
+snow.frustumCulled = false; snow.visible = false;
+scene.add(snow);
+
+// silecekler ve cam damlaları
+const wipeG = new THREE.Group();
+wipeG.position.set(0, 1.305, -0.625);
+wipeG.rotation.x = 1.0;
+car.add(wipeG);
+const wipers = [];
+for (const px of [-0.32, 0.36]) {
+  const piv = new THREE.Group();
+  piv.position.set(px, -0.575, -0.012);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.56, 0.01).translate(0, 0.28, 0), new THREE.MeshBasicMaterial({ color: 0x0b0b0c }));
+  piv.add(blade);
+  wipeG.add(piv);
+  wipers.push(piv);
+}
+const dropMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, color: 0xffffff });
+if (WX_DROPS) {
+  const c = mkCanvas(512, 384), g = c.getContext('2d');
+  const nd = LITE ? 45 : 90;
+  for (let i = 0; i < nd; i++) {
+    const x = Math.random() * 512, y = Math.random() * 384, r = 2 + Math.random() * Math.random() * 7;
+    g.fillStyle = 'rgba(190,210,230,0.22)'; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 1; g.beginPath(); g.arc(x, y, r, 0.3, 2.2); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.arc(x - r * 0.3, y - r * 0.3, Math.max(0.8, r * 0.22), 0, TAU); g.fill();
+  }
+  dropMat.map = srgb(new THREE.CanvasTexture(c));
+  const dm = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 1.245), dropMat);
+  dm.position.z = -0.008; dm.renderOrder = 5;
+  wipeG.add(dm);
+}
+
+// ortam malzemelerinin yansıma şiddetini gece kısmak için topla
+const envMats = new Map();
+let envScanT = 0;
+function scanEnvMats() {
+  scene.traverse((o) => {
+    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    for (const m of ms) if (m.envMapIntensity !== undefined && !envMats.has(m)) envMats.set(m, m.envMapIntensity);
+  });
+}
+const baseRoughArt = matArt.roughness, tmpC = new THREE.Color();
+const C = { dayFog: new THREE.Color(0xb9c8d8), nightFog: new THREE.Color(0x070b14), rainFog: new THREE.Color(0x7d8791), snowFog: new THREE.Color(0xc4cbd3), fog: new THREE.Color() };
+const baseFar = VIEW * CH - 40;
+const smooth3 = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lerpn = (a, b, t) => a + (b - a) * t;
+let wxT = 0;
+
+function updateEnv(dt) {
+  // zaman
+  if (ENV.todAuto) ENV.tod = (ENV.tod + dt / 720) % 1;
+  // hava hedefi
+  let tr = 0, ts = 0, tc = 0.15;
+  if (ENV.mode === 0) {
+    wst += dt;
+    if (wst > WSEQ[wsi][1]) { wst = 0; wsi = (wsi + 1) % WSEQ.length; }
+    const k = WSEQ[wsi][0];
+    if (k === 'rain') { tr = 1; tc = 0.95; } else if (k === 'snow') { ts = 1; tc = 0.85; }
+  } else if (ENV.mode === 2) { tr = 1; tc = 0.95; } else if (ENV.mode === 3) { ts = 1; tc = 0.85; }
+  const st = dt / 9;
+  ENV.rain += Math.max(-st, Math.min(st, tr - ENV.rain));
+  ENV.snow += Math.max(-st, Math.min(st, ts - ENV.snow));
+  ENV.cloud += Math.max(-st, Math.min(st, tc - ENV.cloud));
+  ENV.wet = Math.max(0, Math.min(1, ENV.wet + (ENV.rain > 0.2 ? ENV.rain * dt / 10 : -dt / 100)));
+  ENV.cover = Math.max(0, Math.min(1, ENV.cover + (ENV.snow > 0.3 ? ENV.snow * dt / 70 : -dt / 160)));
+  if (ENV.rain > 0.2 && ENV.cover > 0) ENV.cover = Math.max(0, ENV.cover - dt / 60);
+
+  // güneş
+  const el = Math.sin((ENV.tod - 0.25) * TAU) * 1.15, az = (ENV.tod - 0.25) * TAU * 0.5 + 1.5;
+  sunDir.set(Math.cos(el) * Math.cos(az + 1.2), Math.sin(el), Math.cos(el) * Math.sin(az + 1.2)).normalize();
+  su.sunPosition.value.copy(sunDir);
+  const dayF = smooth3(-0.06, 0.16, sunDir.y), night = 1 - dayF, cl = ENV.cloud, bad = Math.max(ENV.rain, ENV.snow, cl * 0.6);
+  ENV.dayF = dayF; ENV.night = night;
+  sunLightDir.copy(sunDir); if (sunDir.y <= -0.05) sunLightDir.negate();
+  sun.intensity = 2.8 * dayF * (1 - 0.7 * cl) + 0.5 * night * (1 - 0.5 * cl);
+  sun.color.setHex(0xffe2bd).lerp(tmpC.setHex(0xff9a58), 1 - smooth3(0.0, 0.45, sunDir.y)).lerp(tmpC.setHex(0x9fb4ff), night);
+  sun.castShadow = !LITE && dayF > 0.15 && cl < 0.9;
+  hemi.intensity = lerpn(0.13, 0.38, dayF) * (1 - 0.15 * cl);
+  hemi.color.setHex(0xbcd4ff).lerp(tmpC.setHex(0x30406a), night);
+  // gökyüzü
+  su.turbidity.value = lerpn(4.5, 22, cl);
+  su.rayleigh.value = lerpn(1.5, 0.35, cl);
+  su.mieCoefficient.value = lerpn(0.004, 0.02, cl);
+  stars.material.opacity = Math.max(0, night - 0.35) * 1.5 * (1 - cl);
+  moon.material.opacity = Math.min(1, night * 1.3) * (1 - cl * 0.9);
+  moon.position.copy(sunDir).multiplyScalar(-4300);
+  stars.position.set(S.x, 0, S.z); moon.position.add(stars.position);
+  // sis
+  const fogHaze = tmpC.copy(C.dayFog).lerp(C.rainFog, Math.min(1, Math.max(ENV.rain, cl * 0.8))).lerp(C.snowFog, ENV.snow);
+  C.fog.copy(fogHaze).multiplyScalar(lerpn(0.025, 1, dayF));
+  scene.fog.color.copy(C.fog);
+  scene.fog.near = lerpn(140, 25, Math.max(ENV.rain, ENV.snow));
+  scene.fog.far = lerpn(baseFar, Math.min(baseFar, 380), Math.max(ENV.rain, ENV.snow * 1.1));
+  // uzak dağ ve bulut renkleri
+  const tint = lerpn(0.05, 1, dayF) * (1 - 0.35 * Math.max(ENV.rain, ENV.snow));
+  farRing.children.forEach((m) => { m.material.color.setScalar(tint); });
+  cloudGrp.children.forEach((s) => { s.material.opacity = lerpn(0.5, 1, cl); s.material.color.setScalar(lerpn(1, 0.45, Math.max(ENV.rain, cl * 0.6)) * lerpn(0.08, 1, dayF)); });
+  // yansıma şiddeti
+  const envK = lerpn(0.05, 1, dayF) * (1 - 0.3 * cl);
+  envScanT -= dt;
+  if (envScanT <= 0) { envScanT = 6; scanEnvMats(); }
+  for (const [m, base] of envMats) m.envMapIntensity = base * envK;
+  // pencereler, lambalar, farlar
+  matBld.emissiveIntensity = night * 0.38;
+  lampGlowMat.opacity = Math.min(1, night * 1.2);
+  npcGlowMat.opacity = Math.min(1, night * 1.2);
+  headL.intensity = night * 1100;
+  // ıslak yol, kar örtüsü
+  matArt.roughness = matStr.roughness = lerpn(0.9, 0.38, ENV.wet);
+  matArt.color.setScalar(lerpn(1, 0.72, ENV.wet)); matStr.color.copy(matArt.color);
+  const ec = ENV.cover;
+  matGround.emissive.setRGB(0.5, 0.53, 0.58).multiplyScalar(ec * 0.85);
+  matProp.emissive.setRGB(0.5, 0.53, 0.58).multiplyScalar(ec * 0.4);
+  matArt.emissive.setRGB(0.4, 0.42, 0.46).multiplyScalar(ec * 0.3); matStr.emissive.copy(matArt.emissive);
+  ENV.grip = Math.max(0.35, 1 - 0.26 * ENV.wet - 0.5 * ec);
+  GRIPK = ENV.grip;
+
+  // parçacıklar
+  wxT += dt;
+  wxU.uT.value = wxT;
+  wxU.uC.value.set(car.position.x, car.position.y + 1.4, car.position.z);
+  const fx = -Math.sin(S.h), fz = -Math.cos(S.h), lx = -Math.cos(S.h), lz = Math.sin(S.h);
+  wxU.uRel.value.set(-(fx * S.vx + lx * S.vy), -14, -(fz * S.vx + lz * S.vy));
+  rain.visible = ENV.rain > 0.02; rainMat.uniforms.uA.value = ENV.rain;
+  snow.visible = ENV.snow > 0.02; snowMat.uniforms.uA.value = ENV.snow;
+
+  // silecek
+  const want = ENV.rain > 0.12 || ENV.snow > 0.35;
+  ENV.wipeOn = want;
+  if (want || ENV.wipeP > 0) {
+    const per = lerpn(1.9, 1.0, Math.max(ENV.rain, ENV.snow));
+    const p0 = ENV.wipeP;
+    ENV.wipeP += dt / per;
+    if (p0 < 0.5 && ENV.wipeP >= 0.5) ENV.drops *= 0.1;
+    if (ENV.wipeP >= 1) { ENV.wipeP = want ? ENV.wipeP - 1 : 0; }
+  }
+  const tri = ENV.wipeP < 0.5 ? ENV.wipeP * 2 : (1 - ENV.wipeP) * 2, ease = tri * tri * (3 - 2 * tri);
+  wipers.forEach((w) => { w.rotation.z = 1.5 - 1.55 * ease; });
+  ENV.drops = Math.max(0, Math.min(1, ENV.drops + (ENV.rain * 0.22 + ENV.snow * 0.1) * dt - (ENV.rain < 0.05 && ENV.snow < 0.05 ? dt * 0.04 : 0)));
+  dropMat.opacity = Math.min(0.9, ENV.drops * 1.2);
+
+  // lamba parlaması: parçalar yükü
+  let n = 0;
+  for (const c of cars) {
+    if (n >= NPC_MAX * 4) break;
+    const m = NPC_MODELS[c.type], hl = m.len * 0.5, wy = c.y + 0.7, sx = 0.65 * (c.type === 3 ? 1.4 : 1), nxv = -c.fz, nzv = c.fx;
+    for (const [dz, r, g, b] of [[-hl, 1, 0.95, 0.75], [hl, 1, 0.1, 0.05]]) for (const sd of [-1, 1]) {
+      const k = n * 3;
+      npcGlowPos[k] = c.x + c.fx * dz + nxv * sd * sx; npcGlowPos[k + 1] = wy; npcGlowPos[k + 2] = c.z + c.fz * dz + nzv * sd * sx;
+      npcGlowCol[k] = r; npcGlowCol[k + 1] = g; npcGlowCol[k + 2] = b;
+      n++;
+    }
+  }
+  npcGlowGeo.setDrawRange(0, n);
+  npcGlowGeo.attributes.position.needsUpdate = true; npcGlowGeo.attributes.color.needsUpdate = true;
+}
+
+if (window.__dbg) Object.assign(window.__dbg, { ENV, updateEnv, weatherCycle, todNext });
+
 /* ================= Ana döngü ================= */
 updateWorld(S.x, S.z, true);
-for (let i = 0; i < 60; i++) npcSpawn();
-for (let i = 0; i < 100; i++) pedSpawn();
+for (let i = 0; i < 80 && cars.length < NPC_MAX; i++) npcSpawn();
+for (let i = 0; i < 120 && peds.length < PED_MAX; i++) pedSpawn();
 const clock = new THREE.Clock();
 let hudT = 0;
 renderer.setAnimationLoop(() => {
@@ -2303,12 +2580,13 @@ renderer.setAnimationLoop(() => {
   physics(inp, dt);
   updateWorld(S.x, S.z, false);
   updateTraffic(dt);
+  updateEnv(dt);
   sky.position.set(S.x, 0, S.z);
   farRing.position.set(S.x, 0, S.z);
   cloudGrp.position.set(S.x, 0, S.z);
 
   sun.target.position.copy(car.position);
-  sun.position.copy(car.position).addScaledVector(sunDir, 200);
+  sun.position.copy(car.position).addScaledVector(sunLightDir, 200);
 
   if (autoRecenter > 0) {
     autoRecenter -= dt;
