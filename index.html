@@ -86,7 +86,7 @@ scene.add(hemi);
 const sunLightDir = new THREE.Vector3().copy(sunDir);
 const sun = new THREE.DirectionalLight(0xffe2bd, 2.8);
 sun.castShadow = !LITE;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(LITE ? 1024 : 2048, LITE ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 10, far: 500 });
 sun.shadow.camera.updateProjectionMatrix();
 sun.shadow.bias = -0.0004;
@@ -2473,6 +2473,13 @@ const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x
 moon.scale.set(380, 380, 1);
 scene.add(moon);
 
+// güneş parıltısı ve hale (alçak güneşte belirgin)
+const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffc27a, transparent: true, opacity: 0, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+sunGlow.scale.set(1500, 1500, 1);
+const sunHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff9a50, transparent: true, opacity: 0, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+sunHalo.scale.set(5200, 3000, 1);
+scene.add(sunGlow, sunHalo);
+
 // far ışığı
 const headL = new THREE.SpotLight(0xfff1d6, 0, 95, 0.62, 0.6, 1.3);
 headL.position.set(0, 0.8, -1.9);
@@ -2592,28 +2599,38 @@ function updateEnv(dt) {
   ENV.cover = Math.max(0, Math.min(1, ENV.cover + (ENV.snow > 0.3 ? ENV.snow * dt / 70 : -dt / 160)));
   if (ENV.rain > 0.2 && ENV.cover > 0) ENV.cover = Math.max(0, ENV.cover - dt / 60);
 
+  stars.position.set(S.x, 0, S.z);
   // güneş
   const el = Math.sin((ENV.tod - 0.25) * TAU) * 1.15, az = (ENV.tod - 0.25) * TAU * 0.5 + 1.5;
   sunDir.set(Math.cos(el) * Math.cos(az + 1.2), Math.sin(el), Math.cos(el) * Math.sin(az + 1.2)).normalize();
   su.sunPosition.value.copy(sunDir);
   const dayF = smooth3(-0.06, 0.16, sunDir.y), night = 1 - dayF, cl = ENV.cloud, bad = Math.max(ENV.rain, ENV.snow, cl * 0.6);
   ENV.dayF = dayF; ENV.night = night;
+  const gold = (1 - smooth3(0.04, 0.42, sunDir.y)) * smooth3(-0.1, 0.03, sunDir.y) * (1 - cl * 0.7);
   sunLightDir.copy(sunDir); if (sunDir.y <= -0.05) sunLightDir.negate();
   sun.intensity = 2.8 * dayF * (1 - 0.7 * cl) + 0.5 * night * (1 - 0.5 * cl);
-  sun.color.setHex(0xffe2bd).lerp(tmpC.setHex(0xff9a58), 1 - smooth3(0.0, 0.45, sunDir.y)).lerp(tmpC.setHex(0x9fb4ff), night);
+  sun.color.setHex(0xffe2bd).lerp(tmpC.setHex(0xff8a45), 1 - smooth3(0.0, 0.5, sunDir.y)).lerp(tmpC.setHex(0x9fb4ff), night);
   sun.castShadow = !LITE && dayF > 0.15 && cl < 0.9;
   hemi.intensity = lerpn(0.13, 0.38, dayF) * (1 - 0.15 * cl);
-  hemi.color.setHex(0xbcd4ff).lerp(tmpC.setHex(0x30406a), night);
-  // gökyüzü
-  su.turbidity.value = lerpn(4.5, 22, cl);
-  su.rayleigh.value = lerpn(1.5, 0.35, cl);
-  su.mieCoefficient.value = lerpn(0.004, 0.02, cl);
+  hemi.color.setHex(0xbcd4ff).lerp(tmpC.setHex(0xffc89a), gold * 0.6).lerp(tmpC.setHex(0x30406a), night);
+  // altın saat: güneş alçakken sıcak renkler, parıltı ve hale
+  ENV.gold = gold;
+  su.turbidity.value = lerpn(4.5, 22, cl) + gold * 3;
+  su.rayleigh.value = lerpn(1.5, 0.35, cl) + gold * 1.6;
+  su.mieCoefficient.value = lerpn(0.004, 0.02, cl) + gold * 0.004;
+  su.mieDirectionalG.value = 0.82 + gold * 0.1;
+  sunGlow.position.copy(sunDir).multiplyScalar(4200).add(stars.position);
+  sunHalo.position.copy(sunGlow.position);
+  const above = smooth3(-0.08, 0.02, sunDir.y);
+  sunGlow.material.opacity = above * (0.25 + gold * 0.55) * (1 - cl * 0.8);
+  sunHalo.material.opacity = above * gold * 0.45 * (1 - cl * 0.5);
   stars.material.opacity = Math.max(0, night - 0.35) * 1.5 * (1 - cl);
   moon.material.opacity = Math.min(1, night * 1.3) * (1 - cl * 0.9);
   moon.position.copy(sunDir).multiplyScalar(-4300);
-  stars.position.set(S.x, 0, S.z); moon.position.add(stars.position);
+  moon.position.add(stars.position);
   // sis
   const fogHaze = tmpC.copy(C.dayFog).lerp(C.rainFog, Math.min(1, Math.max(ENV.rain, cl * 0.8))).lerp(C.snowFog, ENV.snow);
+  fogHaze.lerp(tmpC.setHex(0xf0a870), gold * 0.55);
   C.fog.copy(fogHaze).multiplyScalar(lerpn(0.025, 1, dayF));
   scene.fog.color.copy(C.fog);
   scene.fog.near = lerpn(140, 25, Math.max(ENV.rain, ENV.snow));
@@ -2621,7 +2638,7 @@ function updateEnv(dt) {
   // uzak dağ ve bulut renkleri
   const tint = lerpn(0.05, 1, dayF) * (1 - 0.35 * Math.max(ENV.rain, ENV.snow));
   farRing.children.forEach((m) => { m.material.color.setScalar(tint); });
-  cloudGrp.children.forEach((s) => { s.material.opacity = lerpn(0.5, 1, cl); s.material.color.setScalar(lerpn(1, 0.45, Math.max(ENV.rain, cl * 0.6)) * lerpn(0.08, 1, dayF)); });
+  cloudGrp.children.forEach((s) => { s.material.opacity = lerpn(0.5, 1, cl); s.material.color.setScalar(lerpn(1, 0.45, Math.max(ENV.rain, cl * 0.6)) * lerpn(0.08, 1, dayF)).lerp(tmpC.setHex(0xff9c66), gold * 0.55); });
   // yansıma şiddeti
   const envK = lerpn(0.05, 1, dayF) * (1 - 0.3 * cl);
   envScanT -= dt;
