@@ -122,7 +122,38 @@ function vnoise(x, z, s) {
 }
 
 /* ---- Arazi yüksekliği (şehir düz, dışarısı tepeli, uzakta dağlar) ---- */
+const LAKE_C = 900, lakeCache = new Map();
+function lakeOf(ix, iz) {
+  const key = ix + ',' + iz;
+  if (lakeCache.has(key)) return lakeCache.get(key);
+  let L = null;
+  if (hash2(ix, iz, 91) < 0.55) {
+    const R = 55 + 65 * hash2(ix, iz, 92), x = (ix + 0.3 + 0.4 * hash2(ix, iz, 93)) * LAKE_C, z = (iz + 0.3 + 0.4 * hash2(ix, iz, 94)) * LAKE_C;
+    if (Math.max(Math.abs(x), Math.abs(z)) > 1000) {
+      const sv = { ...RI };
+      let y = terrainBase(x, z), ok = true;
+      for (let k = 0; k < 8; k++) { const a = k * TAU / 8; y = Math.min(y, terrainBase(x + Math.cos(a) * R * 1.2, z + Math.sin(a) * R * 1.2)); }
+      for (let k = 0; k < 14 && ok; k++) { const a = k * TAU / 14; if (roadInfo(x + Math.cos(a) * R * 1.8, z + Math.sin(a) * R * 1.8).m < 6) ok = false; }
+      if (roadInfo(x, z).m < 6) ok = false;
+      Object.assign(RI, sv);
+      if (ok && y < 70) L = { x, z, R, y: y - 0.4 };
+    }
+  }
+  lakeCache.set(key, L);
+  return L;
+}
+const lakeAtPt = (x, z) => lakeOf(Math.floor(x / LAKE_C), Math.floor(z / LAKE_C));
+function lakeNear(x, z) { const L = lakeAtPt(x, z); return !!L && Math.hypot(x - L.x, z - L.z) < L.R * 1.45; }
+function lakeDepthAt(x, z) { const L = lakeAtPt(x, z); if (!L || Math.hypot(x - L.x, z - L.z) > L.R * 1.05) return 0; return Math.max(0, L.y - terrainH(x, z)); }
 function terrainH(x, z) {
+  const b = terrainBase(x, z), L = lakeAtPt(x, z);
+  if (!L) return b;
+  const d = Math.hypot(x - L.x, z - L.z), R = L.R;
+  if (d >= 1.7 * R) return b;
+  const w = 1 - ssm(1.1 * R, 1.7 * R, d), prof = L.y - 3 * (1 - ssm(0.7 * R, 1.05 * R, d)) + 0.2;
+  return b * (1 - w) + prof * w;
+}
+function terrainBase(x, z) {
   const d = Math.max(Math.abs(x), Math.abs(z));
   const m1 = ssm(520, 1300, d), m2 = ssm(1800, 3600, d);
   let h = 0;
@@ -367,6 +398,25 @@ const glowTex = (() => {
 })();
 const lampGlowMat = new THREE.PointsMaterial({ map: glowTex, color: 0xffd9a0, size: 6, sizeAttenuation: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 
+const matWater = new THREE.MeshStandardMaterial({ color: 0x2b6882, roughness: 0.05, metalness: 0.0, envMapIntensity: 1.7 });
+TPL.bush = mkTpl([
+  { geo: new THREE.IcosahedronGeometry(0.75, 1).scale(1, 0.75, 1).translate(0, 0.5, 0), color: 0x3f7a35, fol: 1 },
+  { geo: new THREE.IcosahedronGeometry(0.55, 1).scale(1, 0.8, 1).translate(0.6, 0.38, 0.2), color: 0x4a8a3c, fol: 1 },
+  { geo: new THREE.IcosahedronGeometry(0.5, 1).scale(1, 0.8, 1).translate(-0.5, 0.34, -0.3), color: 0x366c30, fol: 1 }
+]);
+TPL.post = mkTpl([
+  { geo: new THREE.BoxGeometry(0.1, 0.9, 0.1).translate(0, 0.45, 0), color: 0xe9e9e4 },
+  { geo: new THREE.BoxGeometry(0.11, 0.14, 0.11).translate(0, 0.62, 0), color: 0x1b1b1d },
+  { geo: new THREE.BoxGeometry(0.06, 0.08, 0.02).translate(0, 0.78, 0.055), color: 0xd62a2a }
+]);
+TPL.sign = mkTpl([
+  { geo: new THREE.CylinderGeometry(0.04, 0.04, 2.6, 6).translate(0, 1.3, 0), color: 0x8a8d92 },
+  { geo: new THREE.BoxGeometry(0.95, 0.95, 0.04).translate(0, 2.55, 0.05), color: 0x1d4f9c },
+  { geo: new THREE.BoxGeometry(0.78, 0.78, 0.03).translate(0, 2.55, 0.075), color: 0xf3f3f3 },
+  { geo: new THREE.BoxGeometry(0.1, 0.5, 0.03).translate(0, 2.55, 0.1), color: 0x1d4f9c },
+  { geo: new THREE.BoxGeometry(0.3, 0.1, 0.03).translate(0, 2.7, 0.1), color: 0x1d4f9c }
+]);
+
 class MB {
   constructor() { this.p = []; this.n = []; this.c = []; this.u = []; }
   quad(a, b, c, d, nx, ny, nz, col, uvs) {
@@ -549,6 +599,17 @@ function* makeChunk(cx, cz) {
   };
 
   // Şehir: binalar, parklar, lambalar
+  // göller
+  for (let lx = Math.floor((ox - 260) / LAKE_C); lx <= Math.floor((x1 + 260) / LAKE_C); lx++) for (let lz = Math.floor((oz - 260) / LAKE_C); lz <= Math.floor((z1 + 260) / LAKE_C); lz++) {
+    const L = lakeOf(lx, lz);
+    if (!L) continue;
+    const dx = Math.max(ox - L.x, 0, L.x - x1), dz = Math.max(oz - L.z, 0, L.z - z1);
+    if (Math.hypot(dx, dz) > L.R * 1.15) continue;
+    const wg = new THREE.CircleGeometry(L.R * 1.15, 48).rotateX(-Math.PI / 2);
+    const wm = new THREE.Mesh(wg, matWater);
+    wm.position.set(L.x - ox, L.y, L.z - oz); wm.updateMatrix(); wm.matrixAutoUpdate = false;
+    grp.add(wm); geos.push(wg);
+  }
   if (ox < CITY && x1 > -CITY && oz < CITY && z1 > -CITY) {
     for (let kx = Math.max(-6, Math.ceil(ox / STREET - 0.5)); kx <= Math.min(5, Math.ceil(x1 / STREET - 0.5) - 1); kx++) {
       yield; if (!alive()) return;
@@ -631,7 +692,15 @@ function* makeChunk(cx, cz) {
     const h = terrainH(wx, wz);
     const f = vnoise(wx / 160, wz / 160, 7);
     const p = Math.max(wclamp((f - 0.5) * 2.0, 0, 0.5), 0.06) * (1 - ssm(70, 105, h));
-    if (hash2(gx, gz, 41) > p) continue;
+    if (lakeNear(wx, wz)) continue;
+    if (hash2(gx, gz, 41) > p) {
+      const pb = 0.06 + 0.2 * wclamp((f - 0.35) * 2.2, 0, 1);
+      if (hash2(gx, gz, 71) < pb && h < 85 && roadInfo(wx, wz).m > 2.5) {
+        const bs = 0.7 + 1.0 * hash2(gx, gz, 72), bt = 0.75 + 0.5 * hash2(gx, gz, 73);
+        props.tpl(TPL.bush, wx - ox, h - 0.08, wz - oz, bs, hash2(gx, gz, 74) * TAU, [bt, 0.85 + 0.3 * hash2(gx, gz, 75), bt * 0.9]);
+      }
+      continue;
+    }
     if (roadInfo(wx, wz).m < 4) continue;
     tree(wx, wz, hash2(gx, gz, 44) < 0.55 ? 0 : 1, 0.8 + 0.9 * hash2(gx, gz, 45), gx * 7 + gz);
   }
@@ -640,7 +709,7 @@ function* makeChunk(cx, cz) {
     const gx = cx * 4 + a, gz = cz * 4 + b;
     if (hash2(gx, gz, 51) > 0.2) continue;
     const wx = (gx + 0.2 + 0.6 * hash2(gx, gz, 52)) * 48, wz = (gz + 0.2 + 0.6 * hash2(gx, gz, 53)) * 48;
-    if (inCity(wx, wz)) continue;
+    if (inCity(wx, wz) || lakeNear(wx, wz)) continue;
     const m = roadInfo(wx, wz).m;
     if (m < 16 || m > 44) continue;
     const h = terrainH(wx, wz);
@@ -655,7 +724,7 @@ function* makeChunk(cx, cz) {
   for (let b = 0; b < 8; b++) for (let a = 0; a < 8; a++) {
     const gx = cx * 8 + a, gz = cz * 8 + b;
     const wx = (gx + 0.2 + 0.6 * hash2(gx, gz, 62)) * 24, wz = (gz + 0.2 + 0.6 * hash2(gx, gz, 63)) * 24;
-    if (inCity(wx, wz)) continue;
+    if (inCity(wx, wz) || lakeNear(wx, wz)) continue;
     const h = terrainH(wx, wz);
     const sl = Math.abs(terrainH(wx + 3, wz) - terrainH(wx - 3, wz)) / 6 + Math.abs(terrainH(wx, wz + 3) - terrainH(wx, wz - 3)) / 6;
     if (hash2(gx, gz, 61) > (sl > 0.2 ? 0.4 : 0.05 + 0.1 * ssm(60, 120, h))) continue;
@@ -663,6 +732,23 @@ function* makeChunk(cx, cz) {
     const s = 0.8 + 1.5 * hash2(gx, gz, 64), v = 0.8 + 0.4 * hash2(gx, gz, 65);
     props.tpl(TPL.rock, wx - ox, h - 0.25 * s, wz - oz, s, hash2(gx, gz, 66) * TAU, [v, v, v]);
     circ.push(wx, wz, 0.85 * s);
+  }
+  yield; if (!alive()) return;
+  // yol kenarı: reflektör direkleri ve tabelalar (şehir dışı)
+  for (let ai = 0; ai < 2; ai++) {
+    const lo = ai === 0 ? ox : oz, hi = ai === 0 ? x1 : z1, plo = ai === 0 ? oz : ox, phi = ai === 0 ? z1 : x1;
+    for (let i = Math.floor((lo - 150) / ART); i <= Math.ceil((hi + 150) / ART); i++) {
+      const hw = hwArt(i);
+      for (let t = Math.ceil(plo / 40) * 40; t < phi; t += 40) {
+        const c = i * ART + artOff(i, t, ai), kk = Math.round(t / 40);
+        for (const sd of [-1, 1]) {
+          const x = ai === 0 ? c + sd * (hw + 1.0) : t, z = ai === 0 ? t : c + sd * (hw + 1.0);
+          if (x < ox || x >= x1 || z < oz || z >= z1 || inCity(x, z) || lakeNear(x, z)) continue;
+          if (kk % 6 === 0 && ((kk / 6 + (sd > 0 ? 1 : 0)) % 2 + 2) % 2 === 0) props.tpl(TPL.sign, x - ox, terrainH(x, z), z - oz, 1, ai === 0 ? (sd > 0 ? 0 : Math.PI) : (sd > 0 ? Math.PI / 2 : -Math.PI / 2), [1, 1, 1]);
+          else props.tpl(TPL.post, x - ox, terrainH(x, z), z - oz, 1, 0, [1, 1, 1]);
+        }
+      }
+    }
   }
   yield; if (!alive()) return;
   if (blds.p.length) add(blds.geometry(true), matBld, true, true);
@@ -1239,7 +1325,8 @@ function drawScreens(dt) {
   g.fillStyle = radio.on ? '#ffd166' : '#556070'; g.fillRect(16, 216, 170 * radio.vol, 6);
 
   g.font = 'bold 18px system-ui, sans-serif';
-  if (S.off) { g.fillStyle = '#ff5a52'; g.fillText('YOL DIŞI', 16, 250); }
+  if (S.water) { g.fillStyle = '#5ac8ff'; g.fillText('SUDA!', 16, 250); }
+  else if (S.off) { g.fillStyle = '#ff5a52'; g.fillText('YOL DIŞI', 16, 250); }
   else if (S.air) { g.fillStyle = '#7dd3fc'; g.fillText('HAVADA', 16, 250); }
   g.fillStyle = '#556070'; g.font = '13px system-ui, sans-serif';
   g.fillText(envLabel() + '  [' + WMODES[ENV.mode] + ']', 16, 272);
@@ -2301,6 +2388,9 @@ function physics(inp, dt) {
   else if (inCity(S.x, S.z)) { S.surf = 1; mu = PHY.muPave; S.off = false; }
   else { S.surf = 2; mu = PHY.muOff; S.off = true; }
   mu *= GRIPK;
+  const wDepth = lakeDepthAt(S.x, S.z);
+  S.water = wDepth > 0.35 && !S.air;
+  if (S.water) { mu *= 0.3; S.off = true; const k = Math.min(0.9, 1.4 * dt); S.vx *= 1 - k; S.vy *= 1 - k; }
   if (S.air) mu *= 0.03;
 
   // Direksiyon -> tekerlek açısı (lastik tutuş sınırını aşmaz)
@@ -2880,7 +2970,7 @@ function menuInputVR(dt) {
 menuRefresh();
 menuHtml(true);
 
-if (window.__dbg) Object.assign(window.__dbg, { OPT, setOpt, menuHtml, menuVR, ENV, updateEnv, weatherCycle, todNext });
+if (window.__dbg) Object.assign(window.__dbg, { lakeOf, lakeDepthAt, OPT, setOpt, menuHtml, menuVR, ENV, updateEnv, weatherCycle, todNext });
 
 /* ================= Ana döngü ================= */
 updateWorld(S.x, S.z, true);
