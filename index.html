@@ -30,7 +30,8 @@
     <li><b>B / Y:</b> koltuğa yeniden otur</li>
     <li>Direksiyonu tutmazsan <b>thumbstick</b> ile de dönersin</li>
     <li><b>Sol stick:</b> radyo (sağ-sol kanal, yukarı-aşağı ses), kısa basınca aç/kapa</li>
-    <li><b>Sağ stick basılı tut (1 sn):</b> başlangıç noktasına dön (bilgisayarda P)</li>
+    <li><b>Sağ stick:</b> korna (bilgisayarda H)</li>
+    <li><b>B veya Y basılı tut (1,5 sn):</b> başlangıç noktasına dön (bilgisayarda P)</li>
     <li>El yönü yanlışsa: <b>iki thumbstick'e 1 sn basılı tut</b>, sağ stick ile ayarla, tekrar 1 sn basılı tut (kaydeder)</li>
   </ul>
   <div style="margin-top:6px;opacity:.75">Bilgisayarda test: W/S gaz-fren, A/D direksiyon, R vites, C kamera, P başa dön, M radyo (, . kanal, [ ] ses).<br>Kasarsa adresin sonuna <b>?lite=1</b> ekle (gölgesiz hafif mod).</div>
@@ -1041,10 +1042,10 @@ const S = {
   x: SPAWN.x, z: SPAWN.z, h: SPAWN.h, y: 0, gy: 0, vz: 0, air: false, pitch: 0, roll: 0, surf: 0,
   v: 0, vx: 0, vy: 0, r: 0, delta: 0, thr: 0, brk: 0, g: 1, shiftT: 0, rpmT: 900, slip: 0, spin: 0,
   gear: 1, steer: 0, rpm: 300, dSpeed: 0, dRpm: 300,
-  off: false, odo: 0, maxV: 0, hit: 0, land: 0
+  off: false, odo: 0, maxV: 0, hit: 0, land: 0, horn: false
 };
 S.y = S.gy = groundY(S.x, S.z);
-const MAXW = 4.4;
+const MAXW = 3.2;
 const ACC = 10, BRAKE = 22, MAXF = 55, MAXR = 12;
 
 function fitText(g, text, maxW) {
@@ -1139,7 +1140,8 @@ function drawScreens(dt) {
   if (S.off) { g.fillStyle = '#ff5a52'; g.fillText('YOL DIŞI', 16, 250); }
   else if (S.air) { g.fillStyle = '#7dd3fc'; g.fillText('HAVADA', 16, 250); }
   g.fillStyle = '#556070'; g.font = '13px system-ui, sans-serif';
-  g.fillText('Sağ stick basılı: başa dön', 16, 306);
+  g.fillText('Sağ stick: korna', 16, 290);
+  g.fillText('B/Y basılı tut: başa dön', 16, 306);
   if (CAL.mode) {
     g.fillStyle = '#ffd166'; g.font = 'bold 15px system-ui, sans-serif';
     g.fillText('EL AYARI (sağ stick)', 16, 272);
@@ -1305,6 +1307,340 @@ function handOnWheel(h) {
 const wrap = (d) => { while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
 
 // Bilgisayarda test: ?debug=1 iki eli direksiyona koyar, bir de boşta el gösterir
+/* ================= Trafik, trafik ışıkları ve yayalar ================= */
+const NPC_MAX = LITE ? 14 : 26, PED_MAX = LITE ? 10 : 22;
+const PAINTS = [0xf2f2f2, 0xc8ccd2, 0xb3202a, 0x2c5fa8, 0xf0c419, 0x2f7d4a, 0xe07b1a, 0x4a4f57, 0x1b2a4a, 0x7a1f35];
+
+function partGeo(list) {
+  const geos = list.map(({ geo, color }) => {
+    const g = geo.clone(), n = g.attributes.position.count, c = new THREE.Color(color), a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[3 * i] = c.r; a[3 * i + 1] = c.g; a[3 * i + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    return g;
+  });
+  return mergeGeometries(geos);
+}
+const tbox = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+const twheel = (r, w, x, y, z) => new THREE.CylinderGeometry(r, r, w, 10).rotateZ(Math.PI / 2).translate(x, y, z);
+
+function mkNpcModel(kind) {
+  const B = [], D = [];
+  const W = 0xffffff, GL = 0x141a22, TY = 0x0d0d0e, HL = 0xfff3c8, TL = 0xc41818, BP = 0x1a1b1e;
+  let circ, cr, wy, wr, wzs, wx, len, hh, ww;
+  if (kind === 0) {          // sedan
+    B.push({ geo: tbox(1.82, 0.62, 4.5, 0, 0.62, 0), color: W }, { geo: tbox(1.58, 0.07, 2.0, 0, 1.47, 0.3), color: W });
+    D.push({ geo: tbox(1.62, 0.5, 2.3, 0, 1.18, 0.3), color: GL });
+    circ = [-1.3, 1.3]; cr = 1.0; wr = 0.34; wzs = [-1.4, 1.4]; wx = 0.9; len = 4.5; ww = 1.82; hh = 0.65;
+  } else if (kind === 1) {   // hatchback
+    B.push({ geo: tbox(1.72, 0.65, 3.8, 0, 0.64, 0), color: W }, { geo: tbox(1.5, 0.07, 2.3, 0, 1.57, 0.35), color: W });
+    D.push({ geo: tbox(1.55, 0.6, 2.5, 0, 1.25, 0.35), color: GL });
+    circ = [-1.0, 1.0]; cr = 1.0; wr = 0.32; wzs = [-1.2, 1.2]; wx = 0.85; len = 3.8; ww = 1.72; hh = 0.65;
+  } else if (kind === 2) {   // SUV
+    B.push({ geo: tbox(1.95, 0.85, 4.7, 0, 0.9, 0), color: W }, { geo: tbox(1.76, 0.07, 2.7, 0, 1.98, 0.4), color: W });
+    D.push({ geo: tbox(1.8, 0.62, 2.9, 0, 1.64, 0.4), color: GL });
+    circ = [-1.4, 1.4]; cr = 1.1; wr = 0.38; wzs = [-1.5, 1.5]; wx = 0.97; len = 4.7; ww = 1.95; hh = 0.9;
+  } else {                   // kamyon
+    B.push({ geo: tbox(2.2, 1.3, 1.9, 0, 1.15, -2.45), color: W }, { geo: tbox(2.4, 2.4, 4.8, 0, 2.0, 1.3), color: W });
+    D.push({ geo: tbox(2.0, 0.55, 0.1, 0, 1.55, -3.42), color: GL }, { geo: tbox(2.2, 0.3, 6.9, 0, 0.55, 0), color: BP });
+    circ = [-2.5, 0, 2.5]; cr = 1.25; wr = 0.5; wzs = [-2.2, 2.6]; wx = 1.0; len = 6.9; ww = 2.4; hh = 1.15;
+  }
+  for (const z of wzs) for (const sx of [-1, 1]) D.push({ geo: twheel(wr, 0.26, sx * wx, wr, z), color: TY });
+  const zf = -len / 2, zr = len / 2;
+  D.push({ geo: tbox(ww, 0.18, 0.2, 0, 0.4, zf), color: BP }, { geo: tbox(ww, 0.18, 0.2, 0, 0.4, zr), color: BP });
+  for (const sx of [-1, 1]) {
+    D.push({ geo: tbox(0.42, 0.13, 0.07, sx * ww * 0.3, hh + 0.1, zf - 0.02), color: HL }, { geo: tbox(0.45, 0.13, 0.07, sx * ww * 0.3, hh + 0.12, zr + 0.02), color: TL });
+  }
+  return { body: partGeo(B), det: partGeo(D), circ, cr, len };
+}
+const NPC_MODELS = [0, 1, 2, 3].map(mkNpcModel);
+const NPC_W = [0.34, 0.6, 0.86, 1];
+const npcBodyMat = std(0xffffff, 0.32, 0.45, { vertexColors: true, envMapIntensity: 0.9 });
+const npcDetMat = std(0xffffff, 0.7, 0.1, { vertexColors: true, envMapIntensity: 0.4 });
+const npcMeshes = NPC_MODELS.map((m) => {
+  const b = new THREE.InstancedMesh(m.body, npcBodyMat, NPC_MAX), d = new THREE.InstancedMesh(m.det, npcDetMat, NPC_MAX);
+  for (const o of [b, d]) { o.frustumCulled = false; o.castShadow = true; o.count = 0; scene.add(o); }
+  b.setColorAt(0, new THREE.Color(1, 1, 1));
+  return { b, d };
+});
+
+// Yayalar
+const pedSkin = [0xf1c9a5, 0xd9a577, 0xb07a4f, 0x8a5a3a, 0xf4d3b8];
+const pedTorsoGeo = partGeo([
+  { geo: tbox(0.46, 0.62, 0.26, 0, 1.17, 0), color: 0xffffff },
+  { geo: tbox(0.1, 0.56, 0.13, -0.3, 1.15, 0), color: 0xffffff },
+  { geo: tbox(0.1, 0.56, 0.13, 0.3, 1.15, 0), color: 0xffffff }
+]);
+const pedHeadGeo = partGeo([{ geo: new THREE.IcosahedronGeometry(0.14, 1).translate(0, 1.62, 0), color: 0xffffff }]);
+const pedLegGeo = partGeo([{ geo: tbox(0.17, 0.86, 0.2, 0, -0.43, 0), color: 0xffffff }]);
+const pedMat = std(0xffffff, 0.85, 0, { vertexColors: true, envMapIntensity: 0.4 });
+const pedTorso = new THREE.InstancedMesh(pedTorsoGeo, pedMat, PED_MAX);
+const pedHead = new THREE.InstancedMesh(pedHeadGeo, pedMat, PED_MAX);
+const pedLegs = new THREE.InstancedMesh(pedLegGeo, pedMat, PED_MAX * 2);
+for (const o of [pedTorso, pedHead, pedLegs]) { o.frustumCulled = false; o.castShadow = true; o.count = 0; scene.add(o); }
+pedTorso.setColorAt(0, new THREE.Color(1, 1, 1)); pedHead.setColorAt(0, new THREE.Color(1, 1, 1)); pedLegs.setColorAt(0, new THREE.Color(1, 1, 1));
+
+// Trafik ışıkları (direkler ve lambalar tek çizimde)
+const LIGHT_N = 48;
+const lightPoles = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 5.0, 0.16).translate(0, 2.5, 0), std(0x2c2f34, 0.6, 0.4), LIGHT_N);
+const lightHeads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.95, 0.32).translate(0, 5.1, 0), new THREE.MeshBasicMaterial({ color: 0xffffff }), LIGHT_N);
+for (const o of [lightPoles, lightHeads]) { o.frustumCulled = false; o.count = 0; scene.add(o); }
+lightHeads.setColorAt(0, new THREE.Color(1, 1, 1));
+const LC = { g: new THREE.Color(0x28e060), y: new THREE.Color(0xffc933), r: new THREE.Color(0xff3030) };
+
+/* ---- Işık döngüsü: 24 sn. Kuzey-güney (eksen 0) ve doğu-batı (eksen 1) ---- */
+let tTime = 0;
+function lightState(ax, a, b) {
+  const ph = (tTime + (((a * 7 + b * 13) % 5) + 5) % 5 * 2) % 24;
+  if (ax === 0) return ph < 10 ? 0 : ph < 12 ? 1 : 2;       // 0 yeşil, 1 sarı, 2 kırmızı
+  return ph < 12 ? 2 : ph < 22 ? 0 : 1;
+}
+
+/* ---- Araçlar ---- */
+const cars = [];
+const OBA = [];
+const _dm = new THREE.Object3D(), _qe = new THREE.Euler(0, 0, 0, 'YXZ'), _col = new THREE.Color();
+let spawnT = 0;
+
+function npcPose(c) {
+  const t = c.t, st = c.st;
+  const hw = st ? 6 : hwArt(c.i), lane = hw * 0.5;
+  const base = st ? c.i * STREET : c.i * ART;
+  let off = 0, s = 0, k2 = 0;
+  if (!st) { off = artOff(c.i, t, c.ax); s = (artOff(c.i, t + 2, c.ax) - artOff(c.i, t - 2, c.ax)) / 4; k2 = (artOff(c.i, t + 5, c.ax) - 2 * off + artOff(c.i, t - 5, c.ax)) / 25; }
+  const q = 1 / Math.sqrt(1 + s * s), center = base + off;
+  const sign = c.ax === 0 ? -c.dir : c.dir;
+  const nx = c.ax === 0 ? q : -s * q, nz = c.ax === 0 ? -s * q : q;
+  const px = c.ax === 0 ? center : t, pz = c.ax === 0 ? t : center;
+  c.x = px + nx * sign * lane; c.z = pz + nz * sign * lane;
+  const tx = c.ax === 0 ? s * q : q, tz = c.ax === 0 ? q : s * q;
+  c.fx = tx * c.dir; c.fz = tz * c.dir;
+  c.q = q;
+  c.kappa = Math.abs(k2) * q * q * q;
+}
+function npcSpawn() {
+  const px = S.x, pz = S.z, opts = [];
+  for (let i = Math.round(px / ART) - 1; i <= Math.round(px / ART) + 1; i++) if (Math.abs(i * ART + artOff(i, pz, 0) - px) < 420) opts.push({ ax: 0, i, st: false });
+  for (let j = Math.round(pz / ART) - 1; j <= Math.round(pz / ART) + 1; j++) if (Math.abs(j * ART + artOff(j, px, 1) - pz) < 420) opts.push({ ax: 1, i: j, st: false });
+  if (Math.abs(px) < CITY + 200 && Math.abs(pz) < CITY + 200) {
+    for (let k = -5; k <= 5; k++) {
+      if (k % 6 === 0) continue;
+      if (Math.abs(k * STREET - px) < 380) { opts.push({ ax: 0, i: k, st: true }, { ax: 0, i: k, st: true }); }
+      if (Math.abs(k * STREET - pz) < 380) { opts.push({ ax: 1, i: k, st: true }, { ax: 1, i: k, st: true }); }
+    }
+  }
+  if (!opts.length) return;
+  const o = opts[Math.floor(Math.random() * opts.length)];
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  const pt = o.ax === 0 ? pz : px;
+  const d = 230 + Math.random() * 200, t = pt + (Math.random() < 0.5 ? 1 : -1) * d;
+  if (o.st && Math.abs(t) > CITY - 30) return;
+  const type = (() => { const r = Math.random(); return r < NPC_W[0] ? 0 : r < NPC_W[1] ? 1 : r < NPC_W[2] ? 2 : 3; })();
+  const hwy = !o.st && o.i % 3 === 0;
+  const c = {
+    ax: o.ax, i: o.i, st: o.st, dir, t, type, paint: Math.floor(Math.random() * PAINTS.length), v: 0,
+    vd: o.st ? 8 + Math.random() * 6 : hwy ? 22 + Math.random() * 9 : 15 + Math.random() * 9,
+    x: 0, z: 0, fx: 0, fz: -1, q: 1, kappa: 0, blockT: 0, honkCd: 2 + Math.random() * 4, hitT: 0, y: 0, pitch: 0
+  };
+  if (type === 3) c.vd *= 0.85;
+  npcPose(c);
+  if (Math.hypot(c.x - px, c.z - pz) < 200) return;
+  for (const e of cars) if (e.ax === c.ax && e.i === c.i && e.st === c.st && e.dir === c.dir && Math.abs(e.t - c.t) < 40) return;
+  c.v = c.vd * 0.8;
+  cars.push(c);
+}
+function npcImpulse(i, ix, iz) {
+  const c = cars[i];
+  if (!c) return;
+  c.v = Math.max(0, c.v + (ix * c.fx + iz * c.fz) / PHY.m);
+  c.hitT = 4;
+}
+function gatherCars(x, z, rad) {
+  OBA.length = 0;
+  const R2 = (rad + 10) * (rad + 10);
+  for (let i = 0; i < cars.length; i++) {
+    const c = cars[i], dx = c.x - x, dz = c.z - z;
+    if (dx * dx + dz * dz > R2) continue;
+    const m = NPC_MODELS[c.type];
+    for (const off of m.circ) OBA.push(c.x + c.fx * off, c.z + c.fz * off, m.cr, c.fx * c.v, c.fz * c.v, i);
+  }
+}
+
+/* ---- Yayalar ---- */
+const peds = [];
+let pedSpawnT = 0;
+function pedPose(p) {
+  const hw = p.k % 6 === 0 ? 10 : 6, inset = p.k % 6 === 0 ? 16 : 13;
+  const off = p.side * Math.min(hw + p.sw, inset - 0.8);
+  if (p.ax === 0) { p.x = p.k * STREET + off; p.z = p.t; } else { p.x = p.t; p.z = p.k * STREET + off; }
+}
+function pedSpawn() {
+  if (Math.abs(S.x) > CITY + 30 || Math.abs(S.z) > CITY + 30) return;
+  const ax = Math.random() < 0.5 ? 0 : 1, k = Math.floor(Math.random() * 13) - 6, a = Math.floor(Math.random() * 12) - 6;
+  const t0 = a * STREET + 13, t1 = (a + 1) * STREET - 13, t = t0 + Math.random() * (t1 - t0);
+  const p = { ax, k, side: Math.random() < 0.5 ? -1 : 1, sw: 3.0, t, t0, t1, dir: Math.random() < 0.5 ? 1 : -1, v: 1.1 + Math.random() * 0.6, ph: Math.random() * 6.28, shirt: Math.random(), pants: Math.random(), skin: Math.floor(Math.random() * pedSkin.length), x: 0, z: 0, pause: 0 };
+  pedPose(p);
+  const d = Math.hypot(p.x - S.x, p.z - S.z);
+  if (d < 45 || d > 150) return;
+  peds.push(p);
+}
+
+/* ---- Güncelleme ---- */
+let lightT = 0;
+function updateLights() {
+  const px = S.x, pz = S.z;
+  const list = [];
+  const a0 = Math.round(px / STREET), b0 = Math.round(pz / STREET);
+  for (let a = a0 - 2; a <= a0 + 2; a++) for (let b = b0 - 2; b <= b0 + 2; b++) {
+    if (Math.abs(a) > 6 || Math.abs(b) > 6) continue;
+    const d = Math.hypot(a * STREET - px, b * STREET - pz);
+    if (d < 170) list.push({ a, b, d });
+  }
+  list.sort((p, q) => p.d - q.d);
+  let n = 0;
+  const m4 = new THREE.Matrix4();
+  for (const it of list.slice(0, LIGHT_N / 4)) {
+    const X = it.a * STREET, Z = it.b * STREET;
+    const hwX = it.a % 6 === 0 ? hwArt(it.a / 6) : 6, hwZ = it.b % 6 === 0 ? hwArt(it.b / 6) : 6;
+    const ns = lightState(0, it.a, it.b), ew = lightState(1, it.a, it.b);
+    const defs = [
+      [X + hwX + 1.5, Z + hwZ + 1.5, 0, ns], [X - hwX - 1.5, Z - hwZ - 1.5, Math.PI, ns],
+      [X - hwX - 1.5, Z + hwZ + 1.5, Math.PI / 2, ew], [X + hwX + 1.5, Z - hwZ - 1.5, -Math.PI / 2, ew]
+    ];
+    for (const [x, z, yaw, st] of defs) {
+      _dm.position.set(x, terrainH(x, z), z); _dm.rotation.set(0, yaw, 0); _dm.scale.set(1, 1, 1); _dm.updateMatrix();
+      lightPoles.setMatrixAt(n, _dm.matrix); lightHeads.setMatrixAt(n, _dm.matrix);
+      lightHeads.setColorAt(n, st === 0 ? LC.g : st === 1 ? LC.y : LC.r);
+      n++;
+    }
+  }
+  lightPoles.count = lightHeads.count = n;
+  lightPoles.instanceMatrix.needsUpdate = lightHeads.instanceMatrix.needsUpdate = true;
+  if (lightHeads.instanceColor) lightHeads.instanceColor.needsUpdate = true;
+}
+
+function updateTraffic(dt) {
+  tTime += dt;
+  const px = S.x, pz = S.z;
+  spawnT -= dt;
+  if (spawnT <= 0) { spawnT = 0.3; if (cars.length < NPC_MAX) npcSpawn(); }
+  pedSpawnT -= dt;
+  if (pedSpawnT <= 0) { pedSpawnT = 0.25; if (peds.length < PED_MAX) pedSpawn(); }
+  lightT -= dt;
+  if (lightT <= 0) { lightT = 0.25; updateLights(); }
+
+  // Araçlar: poz, hız, konum
+  for (const c of cars) npcPose(c);
+  const pfx = -Math.sin(S.h), pfz = -Math.cos(S.h);
+  for (let i = cars.length - 1; i >= 0; i--) {
+    const c = cars[i];
+    let vt = c.vd;
+    if (c.kappa > 1e-4) vt = Math.min(vt, Math.sqrt(3.5 / c.kappa));
+    // öndeki araç (aynı yol, aynı şerit)
+    let gap = 1e9, vl = 0, leadIsPlayer = false;
+    for (const e of cars) {
+      if (e === c || e.ax !== c.ax || e.i !== c.i || e.st !== c.st || e.dir !== c.dir) continue;
+      const g = (e.t - c.t) * c.dir - (NPC_MODELS[e.type].len + NPC_MODELS[c.type].len) * 0.5;
+      if (g > -2 && g < gap) { gap = g; vl = e.v; }
+    }
+    {
+      const rx = px - c.x, rz = pz - c.z, along = rx * c.fx + rz * c.fz, lat = rx * (-c.fz) + rz * c.fx;
+      if (along > 0 && along < 60 && Math.abs(lat) < 2.4) {
+        const g = along - 2.2 - NPC_MODELS[c.type].len * 0.5;
+        if (g < gap) { gap = g; vl = Math.max(0, S.vx * (pfx * c.fx + pfz * c.fz)); leadIsPlayer = true; }
+      }
+    }
+    if (gap < 55) {
+      vt = Math.min(vt, Math.max(0, vl + (gap - 6) * 0.7));
+      if (gap < 4) vt = Math.min(vt, vl * 0.5);
+    }
+    // trafik ışıkları (şehir)
+    const base = c.st ? c.i * STREET : c.i * ART;
+    if (Math.abs(base) <= CITY + 1 && Math.abs(c.t) <= CITY) {
+      const g = c.dir > 0 ? (Math.floor(c.t / STREET + 1e-6) + 1) * STREET : (Math.ceil(c.t / STREET - 1e-6) - 1) * STREET;
+      if (Math.abs(g) <= CITY) {
+        const dI = (g - c.t) * c.dir;
+        const gi = g / STREET, bi = Math.round(base / STREET);
+        const cross = g % ART === 0 ? hwArt(g / ART) : 6;
+        const stopD = dI - cross - 2;
+        const state = c.ax === 0 ? lightState(0, bi, gi) : lightState(1, gi, bi);
+        if (stopD > -1 && (state === 2 || (state === 1 && stopD > 10))) vt = Math.min(vt, Math.sqrt(2 * 3.2 * Math.max(0, stopD)));
+      }
+    }
+    c.v += Math.max(-7 * dt, Math.min(2.8 * dt, vt - c.v));
+    if (c.v < 0) c.v = 0;
+    c.t += c.dir * c.v * dt * c.q;
+    // korna: oyuncu yolu kapatıyorsa
+    if (c.hitT > 0) c.hitT -= dt;
+    c.honkCd -= dt;
+    if (leadIsPlayer && gap < 12 && c.v < 1.5) c.blockT += dt; else c.blockT = Math.max(0, c.blockT - dt);
+    if ((c.blockT > 2.5 || (c.hitT > 3.5)) && c.honkCd <= 0) { c.honkCd = 5 + Math.random() * 4; c.blockT = 0; npcHonk(c.x, c.z); }
+    // silme
+    const dx = c.x - px, dz = c.z - pz;
+    if (dx * dx + dz * dz > 600 * 600 || (c.st && Math.abs(c.t) > CITY - 18)) cars.splice(i, 1);
+  }
+
+  // Araçları çiz
+  const cnt = [0, 0, 0, 0];
+  for (const c of cars) {
+    npcPose(c);
+    const m = NPC_MODELS[c.type], hl = m.len * 0.35;
+    const yf = groundY(c.x + c.fx * hl, c.z + c.fz * hl), yr = groundY(c.x - c.fx * hl, c.z - c.fz * hl);
+    const pitch = Math.atan2(yf - yr, 2 * hl), y = (yf + yr) / 2;
+    c.pitch += (pitch - c.pitch) * Math.min(1, dt * 12);
+    c.y = y;
+    const hd = Math.atan2(-c.fx, -c.fz);
+    _dm.position.set(c.x, y, c.z); _qe.set(c.pitch, hd, 0, 'YXZ'); _dm.quaternion.setFromEuler(_qe); _dm.scale.set(1, 1, 1); _dm.updateMatrix();
+    const n = cnt[c.type]++, mm = npcMeshes[c.type];
+    mm.b.setMatrixAt(n, _dm.matrix); mm.d.setMatrixAt(n, _dm.matrix);
+    mm.b.setColorAt(n, _col.setHex(PAINTS[c.paint]));
+  }
+  npcMeshes.forEach((mm, k) => {
+    mm.b.count = mm.d.count = cnt[k];
+    mm.b.instanceMatrix.needsUpdate = mm.d.instanceMatrix.needsUpdate = true;
+    if (mm.b.instanceColor) mm.b.instanceColor.needsUpdate = true;
+  });
+
+  // Yayalar
+  let pn = 0;
+  for (let i = peds.length - 1; i >= 0; i--) {
+    const p = peds[i];
+    pedPose(p);
+    const rx = p.x - px, rz = p.z - pz, d = Math.hypot(rx, rz);
+    const hw = p.k % 6 === 0 ? 10 : 6, inset = p.k % 6 === 0 ? 16 : 13;
+    const flee = d < 14 && Math.abs(S.vx) > 2.5;
+    const target = flee ? inset - 0.8 - hw : 3.0;
+    p.sw += Math.max(-3 * dt, Math.min(3 * dt, target - p.sw));
+    if (p.pause > 0) p.pause -= dt;
+    else {
+      p.t += p.dir * p.v * dt * (flee ? 2.2 : 1);
+      if (p.t > p.t1) { p.t = p.t1; p.dir = -1; p.pause = 1 + Math.random() * 2; }
+      else if (p.t < p.t0) { p.t = p.t0; p.dir = 1; p.pause = 1 + Math.random() * 2; }
+      p.ph += dt * p.v * 5.5 * (flee ? 2.2 : 1);
+    }
+    if (d > 190) { peds.splice(i, 1); continue; }
+  }
+  for (const p of peds) {
+    pedPose(p);
+    const moving = p.pause <= 0;
+    const fx = p.ax === 0 ? 0 : p.dir, fz = p.ax === 0 ? p.dir : 0, yaw = Math.atan2(-fx, -fz);
+    const gy = terrainH(p.x, p.z), bob = moving ? Math.abs(Math.sin(p.ph)) * 0.035 : 0, sw = moving ? Math.sin(p.ph) * 0.7 : 0;
+    _dm.position.set(p.x, gy + bob, p.z); _dm.rotation.set(0, yaw, 0); _dm.scale.set(1, 1, 1); _dm.updateMatrix();
+    pedTorso.setMatrixAt(pn, _dm.matrix); pedHead.setMatrixAt(pn, _dm.matrix);
+    pedTorso.setColorAt(pn, _col.setHSL(p.shirt, 0.55, 0.45));
+    pedHead.setColorAt(pn, _col.setHex(pedSkin[p.skin]));
+    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    for (const sd of [-1, 1]) {
+      const ox = sd * 0.11;
+      _dm.position.set(p.x + ox * cs, gy + bob + 0.86, p.z - ox * sn); _qe.set(sd * sw, yaw, 0, 'YXZ'); _dm.quaternion.setFromEuler(_qe); _dm.updateMatrix();
+      pedLegs.setMatrixAt(pn * 2 + (sd < 0 ? 0 : 1), _dm.matrix);
+      pedLegs.setColorAt(pn * 2 + (sd < 0 ? 0 : 1), _col.setHSL(0.6 + p.pants * 0.08, 0.3, 0.2 + 0.15 * p.pants));
+    }
+    pn++;
+  }
+  pedTorso.count = pedHead.count = pn; pedLegs.count = pn * 2;
+  for (const o of [pedTorso, pedHead, pedLegs]) { o.instanceMatrix.needsUpdate = true; if (o.instanceColor) o.instanceColor.needsUpdate = true; }
+}
+
 const DEBUG = new URLSearchParams(location.search).has('debug');
 if (DEBUG) {
   const hl = { hand: makeHand('left'), rimAngle: 150 * Math.PI / 180 };
@@ -1314,7 +1650,7 @@ if (DEBUG) {
   hf.apply(0.1, 0.35, 0.3);
   hf.root.position.set(0.0, 1.05, -0.15);
   car.add(hf.root);
-  window.__dbg = { camera, rig, S, terrainH, roadInfo, groundY, chunks, updateWorld, respawn, drive: (thr, brk, steer, secs) => { for (let i = 0; i < secs * 72; i++) { S.steer = steer; physics({ throttle: thr, brake: brk }, 1 / 72); updateWorld(S.x, S.z, true); } return { x: S.x, z: S.z, y: S.y, v: S.vx * 3.6, h: S.h, pitch: S.pitch, roll: S.roll, air: S.air, hit: S.hit, land: S.land, off: S.off, g: S.g }; }, tp: (x, z, h) => { S.x = x; S.z = z; S.h = h; S.vx = S.vy = S.r = 0; S.y = S.gy = groundY(x, z); } };
+  window.__dbg = { camera, rig, S, cars, peds, npcSpawn, updateTraffic, terrainH, roadInfo, groundY, chunks, updateWorld, respawn, drive: (thr, brk, steer, secs) => { for (let i = 0; i < secs * 72; i++) { S.steer = steer; physics({ throttle: thr, brake: brk }, 1 / 72); updateWorld(S.x, S.z, true); } return { x: S.x, z: S.z, y: S.y, v: S.vx * 3.6, h: S.h, pitch: S.pitch, roll: S.roll, air: S.air, hit: S.hit, land: S.land, off: S.off, g: S.g }; }, tp: (x, z, h) => { S.x = x; S.z = z; S.h = h; S.vx = S.vy = S.r = 0; S.y = S.gy = groundY(x, z); } };
 }
 
 /* ================= Klavye ================= */
@@ -1324,13 +1660,14 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') toggleGear();
   if (e.code === 'KeyC') { chase = !chase; setDesktopView(); }
   if (e.code === 'KeyP') respawn();
+  if (e.code === 'KeyH') S.horn = true;
   if (e.code === 'KeyM') radioToggle();
   if (e.code === 'Period') radioStep(1);
   if (e.code === 'Comma') radioStep(-1);
   if (e.code === 'BracketRight') radioVol(0.1);
   if (e.code === 'BracketLeft') radioVol(-0.1);
 });
-window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+window.addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === 'KeyH') S.horn = false; });
 function toggleGear() { if (Math.abs(S.v) < 2) S.gear *= -1; }
 
 /* ================= Görünüm ================= */
@@ -1440,6 +1777,13 @@ function initSound(ctx) {
   SND.wind = bed(ctx, 'bandpass', 800, 0.6);
   SND.screech = bed(ctx, 'bandpass', 1700, 5);
   SND.gravel = bed(ctx, 'lowpass', 900, 0.7);
+  const hg = ctx.createGain();
+  hg.gain.value = 0;
+  const hlp = ctx.createBiquadFilter();
+  hlp.type = 'lowpass'; hlp.frequency.value = 1700;
+  hg.connect(hlp); hlp.connect(master);
+  for (const f of [392, 494]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(hg); o.start(); }
+  SND.horn = hg;
 }
 
 function startAudio() {
@@ -1478,6 +1822,21 @@ function thump(v = 1) {
   o.start(t); o.stop(t + 0.16);
 }
 
+function npcHonk(x, z) {
+  if (!actx || !SND) return;
+  const d = Math.hypot(x - S.x, z - S.z);
+  if (d > 140) return;
+  const t = actx.currentTime, vol = 0.2 * Math.min(1, 28 / (d + 8)), base = 330 + Math.random() * 130;
+  for (const f of [base, base * 1.26]) {
+    const o = actx.createOscillator(), lp = actx.createBiquadFilter(), g = actx.createGain();
+    o.type = 'sawtooth'; o.frequency.value = f;
+    lp.type = 'lowpass'; lp.frequency.value = 1500;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.02); g.gain.setValueAtTime(vol, t + 0.3); g.gain.linearRampToValueAtTime(0, t + 0.36);
+    o.connect(lp); lp.connect(g); g.connect(SND.master);
+    o.start(t); o.stop(t + 0.4);
+  }
+}
+
 function updateSound(dt) {
   if (!actx || !SND) return;
   const t = actx.currentTime;
@@ -1502,6 +1861,7 @@ function updateSound(dt) {
   SND.screech.g.gain.setTargetAtTime(S.slip * 0.16, t, 0.05);
   SND.screech.f.frequency.setTargetAtTime(1500 + 500 * S.slip, t, 0.05);
   SND.gravel.g.gain.setTargetAtTime(S.off ? Math.min(0.14, kmh * 0.004) : 0, t, 0.1);
+  SND.horn.gain.setTargetAtTime(S.horn ? 0.2 : 0, t, 0.015);
 
   // Gaz kesince egzoz patlaması
   SND.popCool -= dt;
@@ -1632,14 +1992,14 @@ function readInputs(dt) {
         h.sHold = 0;
       }
       h.sPressed = sp;
-      if (side === 'right' && sp && h.sHold > 1.0 && !h.rsDone && !(hands.left && hands.left.sPressed)) { respawn(); h.rsDone = true; buzz(h, 0.6, 80); }
-      if (!sp) h.rsDone = false;
+      if (side === 'right') S.horn = sp && !(hands.left && hands.left.sPressed);
 
       const aPressed = !!(b[4] && b[4].pressed);
       if (aPressed && !h.prevA) { toggleGear(); buzz(h, 0.3, 30); }
       h.prevA = aPressed;
       const bPressed = !!(b[5] && b[5].pressed);
       if (bPressed && !h.prevB) recenter();
+      if (bPressed) { h.bHold = (h.bHold || 0) + dt; if (h.bHold > 1.5 && !h.bDone) { respawn(); h.bDone = true; buzz(h, 0.6, 80); } } else { h.bHold = 0; h.bDone = false; }
       h.prevB = bPressed;
 
       if (sq && !h.holding) {
@@ -1711,23 +2071,24 @@ const torqueAt = (rpm) => { const x = (rpm - 4200) / 4200; return 260 * Math.max
 
 /* ---- Çarpışma: araba 3 daire (r=1.0), engeller daire ve kutu ---- */
 const CAR_C = [1.5, 0, -1.5], CAR_R = 1.0;
-function hitResponse(nx, nz, pen, px, pz, e) {
+function hitResponse(nx, nz, pen, px, pz, e, vox = 0, voz = 0, im2 = 0, ai = -1) {
   S.x += nx * pen; S.z += nz * pen;
   const sh = Math.sin(S.h), ch = Math.cos(S.h), fx = -sh, fz = -ch, lx = -ch, lz = sh;
   const rcx = px - S.x, rcz = pz - S.z;
   let vwx = fx * S.vx + lx * S.vy, vwz = fz * S.vx + lz * S.vy;
-  const vn = (vwx + S.r * rcz) * nx + (vwz - S.r * rcx) * nz;
+  const vn = (vwx + S.r * rcz - vox) * nx + (vwz - S.r * rcx - voz) * nz;
   if (vn < 0) {
     const rn = rcz * nx - rcx * nz;
-    const j = -(1 + e) * vn / (1 / PHY.m + rn * rn / PHY.Iz);
+    const j = -(1 + e) * vn / (1 / PHY.m + im2 + rn * rn / PHY.Iz);
     vwx = (vwx + j * nx / PHY.m) * 0.97; vwz = (vwz + j * nz / PHY.m) * 0.97;
     S.r = clampv(S.r + j * rn / PHY.Iz, -3, 3);
     S.vx = vwx * fx + vwz * fz; S.vy = vwx * lx + vwz * lz;
     S.hit = Math.max(S.hit, -vn);
+    if (ai >= 0) npcImpulse(ai, -j * nx, -j * nz);
   }
 }
 function collide() {
-  if (!OBC.length && !OBB.length) return;
+  if (!OBC.length && !OBB.length && !OBA.length) return;
   for (let iter = 0; iter < 2; iter++) {
     const fx = -Math.sin(S.h), fz = -Math.cos(S.h);
     for (const off of CAR_C) {
@@ -1735,6 +2096,10 @@ function collide() {
       for (let k = 0; k < OBC.length; k += 3) {
         const dx = px - OBC[k], dz = pz - OBC[k + 1], R = CAR_R + OBC[k + 2], d2 = dx * dx + dz * dz;
         if (d2 < R * R) { const d = Math.sqrt(d2) || 1e-4; hitResponse(dx / d, dz / d, R - d, px, pz, 0.25); }
+      }
+      for (let k = 0; k < OBA.length; k += 6) {
+        const dx = px - OBA[k], dz = pz - OBA[k + 1], R = CAR_R + OBA[k + 2], d2 = dx * dx + dz * dz;
+        if (d2 < R * R) { const d = Math.sqrt(d2) || 1e-4; hitResponse(dx / d, dz / d, R - d, px, pz, 0.2, OBA[k + 3], OBA[k + 4], 1 / PHY.m, OBA[k + 5]); }
       }
       for (let k = 0; k < OBB.length; k += 4) {
         const x0 = OBB[k], x1 = OBB[k + 1], z0 = OBB[k + 2], z1 = OBB[k + 3];
@@ -1790,9 +2155,9 @@ function physics(inp, dt) {
 
   // Direksiyon -> tekerlek açısı (lastik tutuş sınırını aşmaz)
   const sn = S.steer / MAXW;
-  const shape = Math.sign(sn) * Math.pow(Math.abs(sn), 1.25);
+  const shape = sn;
   const spd = Math.abs(S.vx);
-  const ayl = PHY.muRoad * GRAV * 0.72;
+  const ayl = PHY.muRoad * GRAV * 0.85;
   const Kus = (PHY.m / (PHY.a + PHY.b)) * (PHY.b / PHY.Cf - PHY.a / PHY.Cr);
   const dMax = Math.min(0.55, (PHY.a + PHY.b) * ayl / (spd * spd + 1) + Kus * ayl);
   const rack = 3.2 * dt;
@@ -1800,6 +2165,7 @@ function physics(inp, dt) {
   const delta = S.delta, cd = Math.cos(delta), td = Math.tan(delta);
 
   gatherObstacles(S.x, S.z, 5 + Math.abs(S.vx) * dt * 2);
+  gatherCars(S.x, S.z, 5 + Math.abs(S.vx) * dt * 2);
   const slopeAx = -GRAV * slopeF / Math.sqrt(1 + slopeF * slopeF);
   const slopeAy = -GRAV * slopeL / Math.sqrt(1 + slopeL * slopeL);
 
@@ -1925,6 +2291,8 @@ function physics(inp, dt) {
 
 /* ================= Ana döngü ================= */
 updateWorld(S.x, S.z, true);
+for (let i = 0; i < 60; i++) npcSpawn();
+for (let i = 0; i < 100; i++) pedSpawn();
 const clock = new THREE.Clock();
 let hudT = 0;
 renderer.setAnimationLoop(() => {
@@ -1934,6 +2302,7 @@ renderer.setAnimationLoop(() => {
   const inp = readInputs(dt);
   physics(inp, dt);
   updateWorld(S.x, S.z, false);
+  updateTraffic(dt);
   sky.position.set(S.x, 0, S.z);
   farRing.position.set(S.x, 0, S.z);
   cloudGrp.position.set(S.x, 0, S.z);
