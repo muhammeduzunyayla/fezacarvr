@@ -1339,7 +1339,7 @@ const PAINTS = [0xf2f2f2, 0xc8ccd2, 0xb3202a, 0x2c5fa8, 0xf0c419, 0x2f7d4a, 0xe0
 
 function partGeo(list) {
   const geos = list.map(({ geo, color }) => {
-    const g = geo.clone(), n = g.attributes.position.count, c = new THREE.Color(color), a = new Float32Array(n * 3);
+    const g0 = geo.clone(), g = g0.index ? g0.toNonIndexed() : g0, n = g.attributes.position.count, c = new THREE.Color(color), a = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { a[3 * i] = c.r; a[3 * i + 1] = c.g; a[3 * i + 2] = c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(a, 3));
     return g;
@@ -1349,38 +1349,70 @@ function partGeo(list) {
 const tbox = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 const twheel = (r, w, x, y, z) => new THREE.CylinderGeometry(r, r, w, 10).rotateZ(Math.PI / 2).translate(x, y, z);
 
-function mkNpcModel(kind) {
-  const B = [], D = [];
-  const W = 0xffffff, GL = 0x141a22, TY = 0x0d0d0e, HL = 0xfff3c8, TL = 0xc41818, BP = 0x1a1b1e;
-  let circ, cr, wy, wr, wzs, wx, len, hh, ww;
-  if (kind === 0) {          // sedan
-    B.push({ geo: tbox(1.82, 0.62, 4.5, 0, 0.62, 0), color: W }, { geo: tbox(1.58, 0.07, 2.0, 0, 1.47, 0.3), color: W });
-    D.push({ geo: tbox(1.62, 0.5, 2.3, 0, 1.18, 0.3), color: GL });
-    circ = [-1.3, 1.3]; cr = 1.0; wr = 0.34; wzs = [-1.4, 1.4]; wx = 0.9; len = 4.5; ww = 1.82; hh = 0.65;
-  } else if (kind === 1) {   // hatchback
-    B.push({ geo: tbox(1.72, 0.65, 3.8, 0, 0.64, 0), color: W }, { geo: tbox(1.5, 0.07, 2.3, 0, 1.57, 0.35), color: W });
-    D.push({ geo: tbox(1.55, 0.6, 2.5, 0, 1.25, 0.35), color: GL });
-    circ = [-1.0, 1.0]; cr = 1.0; wr = 0.32; wzs = [-1.2, 1.2]; wx = 0.85; len = 3.8; ww = 1.72; hh = 0.65;
-  } else if (kind === 2) {   // SUV
-    B.push({ geo: tbox(1.95, 0.85, 4.7, 0, 0.9, 0), color: W }, { geo: tbox(1.76, 0.07, 2.7, 0, 1.98, 0.4), color: W });
-    D.push({ geo: tbox(1.8, 0.62, 2.9, 0, 1.64, 0.4), color: GL });
-    circ = [-1.4, 1.4]; cr = 1.1; wr = 0.38; wzs = [-1.5, 1.5]; wx = 0.97; len = 4.7; ww = 1.95; hh = 0.9;
-  } else {                   // kamyon
-    B.push({ geo: tbox(2.2, 1.3, 1.9, 0, 1.15, -2.45), color: W }, { geo: tbox(2.4, 2.4, 4.8, 0, 2.0, 1.3), color: W });
-    D.push({ geo: tbox(2.0, 0.55, 0.1, 0, 1.55, -3.42), color: GL }, { geo: tbox(2.2, 0.3, 6.9, 0, 0.55, 0), color: BP });
-    circ = [-2.5, 0, 2.5]; cr = 1.25; wr = 0.5; wzs = [-2.2, 2.6]; wx = 1.0; len = 6.9; ww = 2.4; hh = 1.15;
-  }
-  for (const z of wzs) for (const sx of [-1, 1]) D.push({ geo: twheel(wr, 0.26, sx * wx, wr, z), color: TY });
-  const zf = -len / 2, zr = len / 2;
-  D.push({ geo: tbox(ww, 0.18, 0.2, 0, 0.4, zf), color: BP }, { geo: tbox(ww, 0.18, 0.2, 0, 0.4, zr), color: BP });
-  for (const sx of [-1, 1]) {
-    D.push({ geo: tbox(0.42, 0.13, 0.07, sx * ww * 0.3, hh + 0.1, zf - 0.02), color: HL }, { geo: tbox(0.45, 0.13, 0.07, sx * ww * 0.3, hh + 0.12, zr + 0.02), color: TL });
-  }
-  return { body: partGeo(B), det: partGeo(D), circ, cr, len };
+const rbg = (w, h, d, x, y, z, r = 0.08) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001)).translate(x, y, z);
+function prism(pts, width, bev = 0.05) {
+  const sh = new THREE.Shape();
+  pts.forEach(([z, y], i) => (i ? sh.lineTo(z, y) : sh.moveTo(z, y)));
+  const g = new THREE.ExtrudeGeometry(sh, { depth: width - bev * 2, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 1, curveSegments: 1 });
+  g.translate(0, 0, -(width - bev * 2) / 2);
+  g.rotateY(-Math.PI / 2);
+  return g;
 }
-const NPC_MODELS = [0, 1, 2, 3].map(mkNpcModel);
-const NPC_W = [0.34, 0.6, 0.86, 1];
-const npcBodyMat = std(0xffffff, 0.32, 0.45, { vertexColors: true, envMapIntensity: 0.9 });
+const NPC_SPEC = [
+  { k: 'sedan', len: 4.6, w: 1.84, y0: 0.32, y1: 0.97, cab: [[-1.0, 0.95], [-0.3, 1.5], [1.0, 1.5], [1.65, 0.95]], wr: 0.34, wz: [-1.42, 1.42], circ: [-1.3, 1.3], cr: 1.0 },
+  { k: 'hatch', len: 3.9, w: 1.76, y0: 0.3, y1: 0.94, cab: [[-0.85, 0.92], [-0.25, 1.52], [1.2, 1.54], [1.8, 0.92]], wr: 0.32, wz: [-1.2, 1.2], circ: [-1.0, 1.0], cr: 1.0 },
+  { k: 'suv', len: 4.7, w: 1.96, y0: 0.42, y1: 1.18, cab: [[-0.85, 1.15], [-0.35, 1.8], [1.65, 1.82], [2.15, 1.15]], wr: 0.39, wz: [-1.5, 1.5], circ: [-1.4, 1.4], cr: 1.1 },
+  { k: 'truck', len: 6.9, w: 2.4, y0: 0.5, y1: 1.3, wr: 0.5, wz: [-2.3, 1.6, 2.9], circ: [-2.5, 0, 2.5], cr: 1.25 },
+  { k: 'van', len: 5.0, w: 1.96, y0: 0.38, y1: 1.3, cab: [[-2.0, 1.28], [-1.55, 2.12], [2.35, 2.12], [2.48, 1.28]], wr: 0.36, wz: [-1.6, 1.6], circ: [-1.6, 0, 1.6], cr: 1.1 },
+  { k: 'bus', len: 11, w: 2.5, y0: 0.5, y1: 1.55, wr: 0.5, wz: [-3.6, 3.4], circ: [-4.4, -1.5, 1.5, 4.4], cr: 1.3 },
+  { k: 'taxi', len: 4.6, w: 1.84, y0: 0.32, y1: 0.97, cab: [[-1.0, 0.95], [-0.3, 1.5], [1.0, 1.5], [1.65, 0.95]], wr: 0.34, wz: [-1.42, 1.42], circ: [-1.3, 1.3], cr: 1.0, sign: true }
+];
+function mkNpcModel(kind) {
+  const sp = NPC_SPEC[kind], B = [], D = [];
+  const W = 0xffffff, GL = 0x0f151c, TY = 0x0b0b0c, RIM = 0xb9bec6, HL = 0xfff3c8, TL = 0xd01818, BP = 0x15161a, GR = 0x08090b, PL = 0xf4f4f0;
+  const { len, w, y0, y1 } = sp, zf = -len / 2, zr = len / 2, hy = (y0 + y1) / 2, hh = y1 - y0;
+  if (sp.k === 'truck') {
+    B.push({ geo: rbg(2.2, 1.55, 1.9, 0, 1.28, -2.5, 0.15), color: W }, { geo: rbg(2.4, 2.45, 4.9, 0, 2.15, 1.0, 0.1), color: W });
+    D.push({ geo: rbg(2.0, 0.6, 0.06, 0, 1.75, -3.46, 0.03), color: GL }, { geo: rbg(2.3, 0.3, 6.8, 0, 0.55, 0, 0.05), color: BP }, { geo: rbg(1.5, 0.35, 0.06, 0, 1.05, -3.46, 0.03), color: GR });
+  } else if (sp.k === 'bus') {
+    B.push({ geo: rbg(w, hh, len, 0, hy, 0, 0.14), color: W }, { geo: rbg(w * 0.97, 0.18, len * 0.98, 0, 3.0, 0, 0.1), color: W });
+    D.push({ geo: rbg(w * 1.0, 1.25, len * 0.97, 0, 2.2, 0, 0.1), color: GL }, { geo: rbg(1.4, 0.3, 0.05, 0, 2.7, zf - 0.02, 0.02), color: 0xffa020 });
+    for (const z of [-3.2, -0.6, 2.0, 4.0]) B.push({ geo: rbg(w * 1.0, 1.3, 0.1, 0, 2.2, z, 0.02), color: W });
+  } else {
+    B.push({ geo: rbg(w, hh, len, 0, hy, 0, 0.16), color: W });
+    D.push({ geo: prism(sp.cab, w * 0.9, 0.04), color: GL });
+    // tavan ve direkler boya renginde
+    const roofY = Math.max(...sp.cab.map((p) => p[1]));
+    const rz = sp.cab.filter((p) => p[1] === roofY).map((p) => p[0]), z0 = Math.min(...rz) - 0.05, z1 = Math.max(...rz) + 0.05;
+    B.push({ geo: rbg(w * 0.88, 0.1, z1 - z0, 0, roofY + 0.04, (z0 + z1) / 2, 0.04), color: W });
+    for (const sx of [-1, 1]) {
+      const bz = (z0 + z1) / 2 + (z1 - z0) * 0.08;
+      B.push({ geo: rbg(0.07, roofY - y1 + 0.05, 0.1, sx * w * 0.45, (roofY + y1) / 2, bz, 0.02), color: W });
+      D.push({ geo: rbg(0.1, 0.1, 0.16, sx * (w / 2 + 0.07), y1 + 0.1, sp.cab[0][0] + 0.25, 0.03), color: BP });
+    }
+    if (sp.sign) D.push({ geo: rbg(0.62, 0.17, 0.26, 0, roofY + 0.18, (z0 + z1) / 2, 0.05), color: 0xfff8d0 });
+  }
+  // alt koruma, tamponlar, ızgara, plaka, farlar
+  D.push({ geo: rbg(w * 0.92, 0.22, len * 0.96, 0, y0 + 0.02, 0, 0.05), color: BP });
+  D.push({ geo: rbg(w * 0.99, 0.26, 0.24, 0, y0 + 0.1, zf + 0.04, 0.1), color: BP }, { geo: rbg(w * 0.99, 0.26, 0.24, 0, y0 + 0.1, zr - 0.04, 0.1), color: BP });
+  D.push({ geo: rbg(w * 0.5, 0.15, 0.05, 0, y0 + 0.36, zf - 0.01, 0.02), color: GR });
+  D.push({ geo: new THREE.BoxGeometry(0.52, 0.11, 0.02).translate(0, y0 + 0.14, zf - 0.09), color: PL }, { geo: new THREE.BoxGeometry(0.52, 0.11, 0.02).translate(0, y0 + 0.2, zr + 0.07), color: PL });
+  const hy2 = y1 - 0.2;
+  for (const sx of [-1, 1]) {
+    D.push({ geo: rbg(0.42, 0.14, 0.08, sx * w * 0.32, hy2, zf - 0.01, 0.03), color: HL }, { geo: rbg(0.46, 0.14, 0.08, sx * w * 0.32, hy2 + 0.02, zr + 0.01, 0.03), color: TL });
+  }
+  // tekerlekler (lastik, jant, poyra)
+  for (const z of sp.wz) for (const sx of [-1, 1]) {
+    const x = sx * (w / 2 - 0.1);
+    D.push({ geo: new THREE.CylinderGeometry(sp.wr, sp.wr, 0.27, 14).rotateZ(Math.PI / 2).translate(x, sp.wr, z), color: TY });
+    D.push({ geo: new THREE.CylinderGeometry(sp.wr * 0.5, sp.wr * 0.5, 0.285, 10).rotateZ(Math.PI / 2).translate(x + sx * 0.005, sp.wr, z), color: RIM });
+    D.push({ geo: new THREE.CylinderGeometry(sp.wr * 0.2, sp.wr * 0.2, 0.31, 6).rotateZ(Math.PI / 2).translate(x + sx * 0.01, sp.wr, z), color: 0x2a2c30 });
+  }
+  return { body: partGeo(B), det: partGeo(D), circ: sp.circ, cr: sp.cr, len };
+}
+const NPC_MODELS = NPC_SPEC.map((_, i) => mkNpcModel(i));
+const NPC_W = [0.26, 0.46, 0.62, 0.68, 0.76, 0.82, 1];
+const npcBodyMat = LITE ? std(0xffffff, 0.32, 0.45, { vertexColors: true, envMapIntensity: 0.9 }) : new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.3, metalness: 0.5, clearcoat: 0.8, clearcoatRoughness: 0.08, envMapIntensity: 1.0 });
 const npcDetMat = std(0xffffff, 0.7, 0.1, { vertexColors: true, envMapIntensity: 0.4 });
 const npcMeshes = NPC_MODELS.map((m) => {
   const b = new THREE.InstancedMesh(m.body, npcBodyMat, NPC_MAX), d = new THREE.InstancedMesh(m.det, npcDetMat, NPC_MAX);
@@ -1460,14 +1492,15 @@ function npcSpawn() {
   const pt = o.ax === 0 ? pz : px;
   const d = 230 + Math.random() * 200, t = pt + (Math.random() < 0.5 ? 1 : -1) * d;
   if (o.st && Math.abs(t) > CITY - 30) return;
-  const type = (() => { const r = Math.random(); return r < NPC_W[0] ? 0 : r < NPC_W[1] ? 1 : r < NPC_W[2] ? 2 : 3; })();
+  const type = (() => { const r = Math.random(); let k = 0; while (k < NPC_W.length - 1 && r >= NPC_W[k]) k++; return k; })();
   const hwy = !o.st && o.i % 3 === 0;
   const c = {
     ax: o.ax, i: o.i, st: o.st, dir, t, type, paint: Math.floor(Math.random() * PAINTS.length), v: 0,
     vd: o.st ? 8 + Math.random() * 6 : hwy ? 22 + Math.random() * 9 : 15 + Math.random() * 9,
     x: 0, z: 0, fx: 0, fz: -1, q: 1, kappa: 0, blockT: 0, honkCd: 2 + Math.random() * 4, hitT: 0, y: 0, pitch: 0
   };
-  if (type === 3) c.vd *= 0.85;
+  if (type === 6) c.paint = 4;
+  if (type === 3 || type === 5) c.vd *= 0.85;
   npcPose(c);
   if (Math.hypot(c.x - px, c.z - pz) < 200) return;
   for (const e of cars) if (e.ax === c.ax && e.i === c.i && e.st === c.st && e.dir === c.dir && Math.abs(e.t - c.t) < 40) return;
@@ -1610,7 +1643,7 @@ function updateTraffic(dt) {
   }
 
   // Araçları çiz
-  const cnt = [0, 0, 0, 0];
+  const cnt = NPC_MODELS.map(() => 0);
   for (const c of cars) {
     npcPose(c);
     const m = NPC_MODELS[c.type], hl = m.len * 0.35;
@@ -2559,7 +2592,7 @@ function updateEnv(dt) {
   let n = 0;
   for (const c of cars) {
     if (n >= NPC_MAX * 4) break;
-    const m = NPC_MODELS[c.type], hl = m.len * 0.5, wy = c.y + 0.7, sx = 0.65 * (c.type === 3 ? 1.4 : 1), nxv = -c.fz, nzv = c.fx;
+    const m = NPC_MODELS[c.type], hl = m.len * 0.5, wy = c.y + 0.7, sx = 0.65 * (c.type === 3 || c.type === 5 ? 1.5 : 1), nxv = -c.fz, nzv = c.fx;
     for (const [dz, r, g, b] of [[-hl, 1, 0.95, 0.75], [hl, 1, 0.1, 0.05]]) for (const sd of [-1, 1]) {
       const k = n * 3;
       npcGlowPos[k] = c.x + c.fx * dz + nxv * sd * sx; npcGlowPos[k + 1] = wy; npcGlowPos[k + 2] = c.z + c.fz * dz + nzv * sd * sx;
