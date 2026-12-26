@@ -1420,7 +1420,7 @@ function readInputs(dt) {
 }
 
 /* ================= Fizik (dinamik bisiklet modeli + otomatik vites) ================= */
-const PHY = { m: 1400, Iz: 2300, a: 1.5, b: 1.7, R: 0.33, fin: 3.4, ratios: [0, 3.6, 2.2, 1.55, 1.15, 0.9, 0.72], rev: 3.4, CdA: 0.62, rho: 1.2, Cf: 95000, Cr: 105000 };
+const PHY = { m: 1400, Iz: 2300, a: 1.5, b: 1.7, R: 0.33, fin: 3.4, ratios: [0, 3.6, 2.2, 1.55, 1.15, 0.9, 0.72], rev: 3.4, CdA: 0.62, rho: 1.2, Cf: 150000, Cr: 175000, muRoad: 1.55, muOff: 0.6 };
 const GRAV = 9.81;
 const FZF = PHY.m * GRAV * PHY.b / (PHY.a + PHY.b);
 const FZR = PHY.m * GRAV * PHY.a / (PHY.a + PHY.b);
@@ -1435,14 +1435,17 @@ function physics(inp, dt) {
 
   const n = nearest(S.x, S.z);
   S.off = n.d > ROAD_W / 2 + 0.8;
-  const mu = S.off ? 0.55 : 1.05;
+  const mu = S.off ? PHY.muOff : PHY.muRoad;
 
   // Direksiyon -> tekerlek açısı (hızla azalır, + = sola)
   const sn = S.steer / MAXW;
   const shape = Math.sign(sn) * Math.pow(Math.abs(sn), 1.25);
   const spd = Math.abs(S.vx);
-  const dMax = 0.52 / (1 + Math.pow(spd / 16, 1.5));
-  const rack = 2.4 * dt;
+  // Tekerlek açısı, sabit dönüşte ~1.1 g'yi (lastik sınırının altı) aşmayacak kadar sınırlı: direksiyonu sonuna çevirmek kaymaya değil dönüşe yarar
+  const ayl = PHY.muRoad * GRAV * 0.72;
+  const Kus = (PHY.m / (PHY.a + PHY.b)) * (PHY.b / PHY.Cf - PHY.a / PHY.Cr);
+  const dMax = Math.min(0.55, (PHY.a + PHY.b) * ayl / (spd * spd + 1) + Kus * ayl);
+  const rack = 3.2 * dt;
   S.delta += clampv(-shape * dMax - S.delta, -rack, rack);
   const delta = S.delta, cd = Math.cos(delta), td = Math.tan(delta);
 
@@ -1472,13 +1475,14 @@ function physics(inp, dt) {
     if (Math.abs(vx) > 0.02) {
       Fr += 0.5 * PHY.rho * PHY.CdA * vx * vx + (S.off ? 0.05 : 0.015) * PHY.m * GRAV;
       if (thr < 0.05) Fr += (60 * (eRpm / 6000 + 0.3)) * ratio * PHY.fin * 0.9 / PHY.R * 0.9;
-      Fr += brk * 0.95 * mu * PHY.m * GRAV;
+      Fr += brk * 0.75 * mu * PHY.m * GRAV;
     }
+    Fr += PHY.m * 1.4 * Math.min(Math.abs(vy), 8);   // yana kayarken lastik sürtünmesi hızı keser
     const axR = Fr / PHY.m;
 
     // Lastik kuvvetleri (doyumlu), boylamsal yük yanal tutuşu azaltır
-    const dem = Math.abs(axD) + brk * 0.95 * mu * GRAV;
-    const ltr = Math.sqrt(Math.max(0.2, 1 - Math.pow(dem / (mu * GRAV), 2)));
+    const dem = Math.abs(axD) + brk * 0.75 * mu * GRAV;
+    const ltr = Math.sqrt(Math.max(0.5, 1 - 0.7 * Math.pow(dem / (mu * GRAV), 2)));
     const vxa = vx >= 0 ? Math.max(vx, 3) : Math.min(vx, -3);
     const avx = Math.abs(vxa), sg = vxa >= 0 ? 1 : -1;
     const af = Math.atan2(vy + PHY.a * r, avx) - sg * delta;
@@ -1488,7 +1492,7 @@ function physics(inp, dt) {
     const Fyr = -Fmr * Math.tanh(PHY.Cr * ar / Fmr);
     maxSlip = Math.max(maxSlip, Math.abs(af), Math.abs(ar));
 
-    vy += ((Fyf * cd + Fyr) / PHY.m - vx * r) * h;
+    vy += ((Fyf * cd + Fyr) / PHY.m - vx * r - vy * 0.9) * h;   // yanal sönümleme (toparlanma)
     r += ((PHY.a * Fyf * cd - PHY.b * Fyr) / PHY.Iz) * h;
     vx += (axD + vy * r) * h;
     const dvR = axR * h;
