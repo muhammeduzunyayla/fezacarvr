@@ -47,7 +47,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const OPT_SAVED = (() => { try { return JSON.parse(localStorage.fezaOpt || '{}'); } catch (e) { return {}; } })();
 const LITE = new URLSearchParams(location.search).has('lite') || OPT_SAVED.quality === 0;
-let STEERK = 1, VOLK = 1;
+let STEERK = 1, VOLK = 1, SWAYK = 1;
 const TAU = Math.PI * 2;
 
 /* ================= Renderer ================= */
@@ -1545,6 +1545,7 @@ CAL.mode = false;
 function saveCal() { try { localStorage.setItem('fezaCal', JSON.stringify({ pitch: CAL.pitch, roll: CAL.roll })); } catch (e) { /* önemsiz */ } }
 let calHeld = false;
 let rumbleT = 0;
+const BODY = { pvx: 0, aL: 0, aY: 0, p: 0, vp: 0, r: 0, vr: 0, t: 0, pg: 1, k: 1 };
 const HOLD_R = 0.19;
 const _eul = new THREE.Euler();
 const _m4 = new THREE.Matrix4();
@@ -2545,7 +2546,7 @@ function physics(inp, dt) {
     let Fr = 0;
     if (Math.abs(vx) > 0.02) {
       Fr += 0.5 * PHY.rho * PHY.CdA * vx * vx + (S.off ? 0.05 : 0.015) * PHY.m * GRAV;
-      if (thr < 0.05 && !S.air) Fr += (60 * (eRpm / 6000 + 0.3)) * ratio * PHY.fin * 0.9 / PHY.R * 0.9;
+      if (thr < 0.05 && !S.air) Fr += (85 * (eRpm / 6000 + 0.3)) * ratio * PHY.fin * 0.9 / PHY.R * 0.9;
       if (!S.air) Fr += brk * 0.75 * mu * PHY.m * GRAV;
     }
     Fr += PHY.m * 1.4 * Math.min(Math.abs(vy), 8);
@@ -2611,8 +2612,31 @@ function physics(inp, dt) {
   const kf = Math.min(1, dt * 10);
   S.pitch += (tp - S.pitch) * kf;
   S.roll += (tr - S.roll) * kf;
+  // gövde hareketi: gazda çömelme, frende dalma, virajda yatma, vites vuruşu, titreşim
+  {
+    const D = BODY;
+    const aLong = clampv((S.vx - D.pvx) / Math.max(dt, 1e-3), -14, 14), aLat = clampv(S.r * S.vx, -14, 14);
+    D.pvx = S.vx;
+    D.aL += (aLong - D.aL) * Math.min(1, dt * 8);
+    D.aY += (aLat - D.aY) * Math.min(1, dt * 8);
+    if (S.g !== D.pg) { D.vp += (S.g > D.pg ? -0.07 : 0.09) * Math.min(1, Math.abs(S.vx) / 8); D.pg = S.g; }
+    if (S.land > 3) D.vp -= clampv(S.land * 0.02, 0.05, 0.25);
+    if (S.hit > 1.5) { D.vp += clampv(S.hit * 0.012, 0, 0.15) * (Math.random() > 0.5 ? 1 : -1); D.vr += clampv(S.hit * 0.012, 0, 0.15) * (Math.random() - 0.5) * 2; }
+    const tP = clampv(D.aL * 0.0032, -0.045, 0.045), tR = clampv(-D.aY * 0.0026, -0.04, 0.04);
+    const w = 9, z2 = 0.42;
+    D.vp += (w * w * (tP - D.p) - 2 * z2 * w * D.vp) * dt; D.p += D.vp * dt;
+    D.vr += (w * w * (tR - D.r) - 2 * z2 * w * D.vr) * dt; D.r += D.vr * dt;
+    D.t += dt;
+    const spd = Math.abs(S.vx);
+    const rough = S.air ? 0 : (S.water ? 0.0016 : S.off ? 0.0016 + spd * 0.00012 : 0.0003 + Math.min(spd, 35) * 0.000025);
+    const idle = 0.00035 * (1 - Math.min(1, spd / 25)) * (S.rpm < 1400 ? 1 : 0.5);
+    const vib = rough * (Math.sin(D.t * 21) + 0.7 * Math.sin(D.t * 33.7 + 1.3)) + idle * Math.sin(D.t * 2 * Math.PI * S.rpm / 60 * 0.5);
+    const vib2 = rough * (Math.sin(D.t * 27.3 + 2) + 0.6 * Math.sin(D.t * 41 + 0.4));
+    D.k = SWAYK;
+    S.bp = (D.p + vib) * SWAYK; S.br = (D.r + vib2) * SWAYK;
+  }
   car.position.set(S.x, S.y, S.z);
-  car.rotation.set(S.pitch, S.h, S.roll, 'YXZ');
+  car.rotation.set(S.pitch + S.bp, S.h, S.roll + S.br, 'YXZ');
   for (const p of frontPivots) p.rotation.y = delta;
   wheelSpin.rotation.z = -S.steer;
   lever.position.z = S.gear > 0 ? -0.25 : -0.05;
@@ -2631,6 +2655,8 @@ function physics(inp, dt) {
       let amp = 0;
       if (S.off && Math.abs(S.vx) > 2 && !S.air) amp = Math.min(0.6, 0.15 + Math.abs(S.vx) * 0.015);
       amp = Math.max(amp, S.slip * 0.7);
+      amp = Math.max(amp, clampv((Math.abs(BODY.aY) - 6) / 14, 0, 0.3));
+      if (amp < 0.05 && !S.air && (hands.left && hands.left.holding || hands.right && hands.right.holding)) amp = 0.06 + 0.1 * clampv(S.rpm / 7000, 0, 1);
       if (amp > 0.05) {
         rumbleT = 0.09;
         for (const sd of ['left', 'right']) if (hands[sd]) buzz(hands[sd], amp, 70);
@@ -2910,6 +2936,7 @@ const OPTS = [
   { g: 'ARAÇ', id: 'wipers', label: 'Silecek', vals: ['Otomatik', 'Hep açık', 'Kapalı'], def: 0 },
   { g: 'ARAÇ', id: 'drops', label: 'Cam damlaları', vals: ['Açık', 'Kapalı'], def: 0 },
   { g: 'ARAÇ', id: 'steer', label: 'Stick hassasiyeti', vals: ['Yumuşak', 'Normal', 'Keskin'], def: 1 },
+  { g: 'ARAÇ', id: 'sway', label: 'Gövde hareketi', vals: ['Kapalı', 'Az', 'Normal', 'Çok'], def: 2 },
   { g: 'ARAÇ', id: 'gripw', label: 'Hava yol tutuşunu etkilesin', vals: ['Evet', 'Hayır'], def: 0 },
   { g: 'SİSTEM', id: 'vol', label: 'Ses', vals: ['Kısık', 'Orta', 'Yüksek'], def: 2 },
   { g: 'SİSTEM', id: 'quality', label: 'Grafik (girişte, yeniler)', vals: ['Hafif', 'Yüksek'], def: 1, startOnly: true }
@@ -2930,6 +2957,7 @@ function applyOpt(id) {
     case 'drops': dropMesh.visible = i === 0; break;
     case 'steer': STEERK = [0.8, 1, 1.25][i]; break;
     case 'gripw': ENV.gripOn = i === 0; break;
+    case 'sway': SWAYK = [0, 0.6, 1, 1.5][i]; break;
     case 'vol': VOLK = [0.45, 0.75, 1][i]; if (SND && SND.master) SND.master.gain.value = 0.9 * VOLK; break;
     default: break;
   }
