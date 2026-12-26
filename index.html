@@ -20,7 +20,7 @@
 </script>
 </head>
 <body>
-<div id="info">
+<div id="info" style="display:none">
   <h1>Feza Drive VR</h1>
   Quest tarayıcısında aç, aşağıdaki <b>Enter VR</b> düğmesine bas.
   <ul>
@@ -31,7 +31,7 @@
     <li>Direksiyonu tutmazsan <b>thumbstick</b> ile de dönersin</li>
     <li><b>Sol stick:</b> radyo (sağ-sol kanal, yukarı-aşağı ses), kısa basınca aç/kapa</li>
     <li><b>Sağ stick:</b> korna (bilgisayarda H)</li>
-    <li><b>Sol stick 1 sn basılı:</b> hava durumu (otomatik / açık / yağmur / kar), bilgisayarda K. Saat için N.</li>
+    <li><b>Sol stick 1 sn basılı:</b> ayar menüsü (hava, saat, trafik, silecek...). Bilgisayarda Esc. K hava, N saat.</li>
     <li><b>B veya Y basılı tut (1,5 sn):</b> başlangıç noktasına dön (bilgisayarda P)</li>
     <li>El yönü yanlışsa: <b>iki thumbstick'e 1 sn basılı tut</b>, sağ stick ile ayarla, tekrar 1 sn basılı tut (kaydeder)</li>
   </ul>
@@ -45,7 +45,9 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const LITE = new URLSearchParams(location.search).has('lite');
+const OPT_SAVED = (() => { try { return JSON.parse(localStorage.fezaOpt || '{}'); } catch (e) { return {}; } })();
+const LITE = new URLSearchParams(location.search).has('lite') || OPT_SAVED.quality === 0;
+let STEERK = 1, VOLK = 1;
 const TAU = Math.PI * 2;
 
 /* ================= Renderer ================= */
@@ -1163,7 +1165,7 @@ function drawScreens(dt) {
   else if (S.air) { g.fillStyle = '#7dd3fc'; g.fillText('HAVADA', 16, 250); }
   g.fillStyle = '#556070'; g.font = '13px system-ui, sans-serif';
   g.fillText(envLabel() + '  [' + WMODES[ENV.mode] + ']', 16, 272);
-  g.fillText('Sağ stick: korna  |  Sol stick 1 sn: hava', 16, 290);
+  g.fillText('Sağ stick: korna  |  Sol stick 1 sn: menü', 16, 290);
   g.fillText('B/Y basılı tut: başa dön', 16, 306);
   if (CAL.mode) {
     g.fillStyle = '#ffd166'; g.font = 'bold 15px system-ui, sans-serif';
@@ -1331,7 +1333,8 @@ const wrap = (d) => { while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TA
 
 // Bilgisayarda test: ?debug=1 iki eli direksiyona koyar, bir de boşta el gösterir
 /* ================= Trafik, trafik ışıkları ve yayalar ================= */
-const NPC_MAX = LITE ? 7 : 12, PED_MAX = LITE ? 10 : 22;
+const NPC_MAX = 24, PED_MAX = 30;
+let npcLimit = LITE ? 7 : 12, pedLimit = LITE ? 10 : 22;
 const PAINTS = [0xf2f2f2, 0xc8ccd2, 0xb3202a, 0x2c5fa8, 0xf0c419, 0x2f7d4a, 0xe07b1a, 0x4a4f57, 0x1b2a4a, 0x7a1f35];
 
 function partGeo(list) {
@@ -1545,9 +1548,11 @@ function updateTraffic(dt) {
   tTime += dt;
   const px = S.x, pz = S.z;
   spawnT -= dt;
-  if (spawnT <= 0) { spawnT = 0.3; if (cars.length < NPC_MAX) npcSpawn(); }
+  if (spawnT <= 0) { spawnT = 0.3; if (cars.length < npcLimit) npcSpawn(); }
   pedSpawnT -= dt;
-  if (pedSpawnT <= 0) { pedSpawnT = 0.25; if (peds.length < PED_MAX) pedSpawn(); }
+  if (pedSpawnT <= 0) { pedSpawnT = 0.25; if (peds.length < pedLimit) pedSpawn(); }
+  if (cars.length > npcLimit) { let fi = 0, fd = -1; cars.forEach((c, i) => { const d = (c.x - px) ** 2 + (c.z - pz) ** 2; if (d > fd) { fd = d; fi = i; } }); cars.splice(fi, 1); }
+  if (peds.length > pedLimit) peds.pop();
   lightT -= dt;
   if (lightT <= 0) { lightT = 0.25; updateLights(); }
 
@@ -1685,8 +1690,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') toggleGear();
   if (e.code === 'KeyC') { chase = !chase; setDesktopView(); }
   if (e.code === 'KeyP') respawn();
-  if (e.code === 'KeyK') weatherCycle();
-  if (e.code === 'KeyN') todNext();
+  if (e.code === 'KeyK') setOpt('weather', OPT.weather + 1);
+  if (e.code === 'KeyN') setOpt('time', OPT.time + 1);
   if (e.code === 'KeyH') S.horn = true;
   if (e.code === 'KeyM') radioToggle();
   if (e.code === 'Period') radioStep(1);
@@ -1775,7 +1780,7 @@ function bed(ctx, type, freq, q) {
 
 function initSound(ctx) {
   const master = ctx.createGain();
-  master.gain.value = 0.9;
+  master.gain.value = 0.9 * VOLK;
   const comp = ctx.createDynamicsCompressor();
   master.connect(comp);
   comp.connect(ctx.destination);
@@ -1985,6 +1990,8 @@ radioLoad();
 let calT = 0, calDone = false;
 function readInputs(dt) {
   let throttle = 0, brake = 0, stick = 0, target = 0, holdingAny = false;
+  if (MENU.html) { S.horn = false; return { throttle: 0, brake: 0 }; }
+  if (MENU.vr) { menuInputVR(dt); return { throttle: 0, brake: 0 }; }
 
   if (renderer.xr.isPresenting) {
     let rebase = false;
@@ -2020,7 +2027,7 @@ function readInputs(dt) {
         if (side === 'left' && h.sHold > 0 && h.sHold < 0.5 && !(hands.right && hands.right.sPressed)) radioToggle();
         h.sHold = 0; h.wDone = false;
       }
-      if (side === 'left' && sp && h.sHold > 1.0 && !h.wDone && !(hands.right && hands.right.sPressed)) { weatherCycle(); h.wDone = true; buzz(h, 0.5, 60); }
+      if (side === 'left' && sp && h.sHold > 1.0 && !h.wDone && !(hands.right && hands.right.sPressed)) { menuVR(true); h.wDone = true; buzz(h, 0.5, 60); }
       h.sPressed = sp;
       if (side === 'right') S.horn = sp && !(hands.left && hands.left.sPressed);
 
@@ -2077,7 +2084,7 @@ function readInputs(dt) {
       }
       S.steer = Math.max(-MAXW, Math.min(MAXW, S.steer - sum / holders.length));
     }
-    target = stick * MAXW * 0.55;
+    target = stick * MAXW * 0.55 * STEERK;
   } else {
     throttle = (keys.ArrowUp || keys.KeyW) ? 1 : 0;
     brake = (keys.ArrowDown || keys.KeyS) ? 1 : 0;
@@ -2322,7 +2329,7 @@ function physics(inp, dt) {
 }
 
 /* ================= Gün/gece, hava (yağmur, kar), silecek, farlar ================= */
-const WX_DROPS = !new URLSearchParams(location.search).has('nodrops');
+let dropMesh = null;
 const ENV = { tod: 0.56, todAuto: true, mode: 0, rain: 0, snow: 0, cloud: 0.15, wet: 0, cover: 0, drops: 0, wipeP: 0, wipeOn: false, fogK: 1, night: 0, dayF: 1, grip: 1 };
 const WMODES = ['OTOMATİK', 'AÇIK', 'YAĞMUR', 'KAR'];
 const WSEQ = [['clear', 70], ['rain', 110], ['clear', 90], ['snow', 120], ['clear', 120]];
@@ -2424,7 +2431,7 @@ for (const px of [-0.32, 0.36]) {
   wipers.push(piv);
 }
 const dropMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, color: 0xffffff });
-if (WX_DROPS) {
+{
   const c = mkCanvas(512, 384), g = c.getContext('2d');
   const nd = LITE ? 45 : 90;
   for (let i = 0; i < nd; i++) {
@@ -2436,7 +2443,7 @@ if (WX_DROPS) {
   dropMat.map = srgb(new THREE.CanvasTexture(c));
   const dm = new THREE.Mesh(new THREE.PlaneGeometry(1.66, 1.245), dropMat);
   dm.position.z = -0.008; dm.renderOrder = 5;
-  wipeG.add(dm);
+  wipeG.add(dm); dropMesh = dm;
 }
 
 // ortam malzemelerinin yansıma şiddetini gece kısmak için topla
@@ -2522,7 +2529,7 @@ function updateEnv(dt) {
   matProp.emissive.setRGB(0.5, 0.53, 0.58).multiplyScalar(ec * 0.4);
   matArt.emissive.setRGB(0.4, 0.42, 0.46).multiplyScalar(ec * 0.3); matStr.emissive.copy(matArt.emissive);
   ENV.grip = Math.max(0.35, 1 - 0.26 * ENV.wet - 0.5 * ec);
-  GRIPK = ENV.grip;
+  GRIPK = ENV.gripOn === false ? 1 : ENV.grip;
 
   // parçacıklar
   wxT += dt;
@@ -2534,7 +2541,7 @@ function updateEnv(dt) {
   snow.visible = ENV.snow > 0.02; snowMat.uniforms.uA.value = ENV.snow;
 
   // silecek
-  const want = ENV.rain > 0.12 || ENV.snow > 0.35;
+  const want = ENV.wipeMode === 1 || (ENV.wipeMode !== 2 && (ENV.rain > 0.12 || ENV.snow > 0.35));
   ENV.wipeOn = want;
   if (want || ENV.wipeP > 0) {
     const per = lerpn(1.9, 1.0, Math.max(ENV.rain, ENV.snow));
@@ -2564,12 +2571,193 @@ function updateEnv(dt) {
   npcGlowGeo.attributes.position.needsUpdate = true; npcGlowGeo.attributes.color.needsUpdate = true;
 }
 
-if (window.__dbg) Object.assign(window.__dbg, { ENV, updateEnv, weatherCycle, todNext });
+/* ================= Menü: giriş ekranı + oyun içi ayarlar ================= */
+const OPTS = [
+  { g: 'DÜNYA', id: 'weather', label: 'Hava durumu', vals: ['Otomatik', 'Açık', 'Yağmur', 'Kar'], def: 0 },
+  { g: 'DÜNYA', id: 'time', label: 'Saat', vals: ['Otomatik akış', 'Sabah 08:00', 'Öğle 12:00', 'Akşam 17:30', 'Gece 21:00', 'Gece 02:00'], def: 0 },
+  { g: 'DÜNYA', id: 'traffic', label: 'Trafik', vals: ['Yok', 'Az', 'Normal', 'Yoğun'], def: 2 },
+  { g: 'DÜNYA', id: 'peds', label: 'Yayalar', vals: ['Yok', 'Az', 'Normal', 'Kalabalık'], def: 2 },
+  { g: 'ARAÇ', id: 'wipers', label: 'Silecek', vals: ['Otomatik', 'Hep açık', 'Kapalı'], def: 0 },
+  { g: 'ARAÇ', id: 'drops', label: 'Cam damlaları', vals: ['Açık', 'Kapalı'], def: 0 },
+  { g: 'ARAÇ', id: 'steer', label: 'Stick hassasiyeti', vals: ['Yumuşak', 'Normal', 'Keskin'], def: 1 },
+  { g: 'ARAÇ', id: 'gripw', label: 'Hava yol tutuşunu etkilesin', vals: ['Evet', 'Hayır'], def: 0 },
+  { g: 'SİSTEM', id: 'vol', label: 'Ses', vals: ['Kısık', 'Orta', 'Yüksek'], def: 2 },
+  { g: 'SİSTEM', id: 'quality', label: 'Grafik (girişte, yeniler)', vals: ['Hafif', 'Yüksek'], def: 1, startOnly: true }
+];
+const OPT = {};
+OPTS.forEach((o) => { OPT[o.id] = o.id === 'quality' ? (OPT_SAVED.quality ?? o.def) : (OPT_SAVED[o.id] ?? o.def); });
+const TOD_O = [0.33, 0.5, 0.73, 0.875, 0.083];
+const MENU = { html: false, vr: false, sel: 0, el: null, rows: null };
+function saveOpt() { try { localStorage.fezaOpt = JSON.stringify(OPT); } catch (e) { /* yok say */ } }
+function applyOpt(id) {
+  const i = OPT[id];
+  switch (id) {
+    case 'weather': ENV.mode = i; wsi = 0; wst = 0; break;
+    case 'time': ENV.todAuto = i === 0; if (i > 0) ENV.tod = TOD_O[i - 1]; break;
+    case 'traffic': npcLimit = Math.round([0, 6, 12, 20][i] * (LITE ? 0.6 : 1)); break;
+    case 'peds': pedLimit = Math.round([0, 8, 16, 26][i] * (LITE ? 0.6 : 1)); break;
+    case 'wipers': ENV.wipeMode = i; break;
+    case 'drops': dropMesh.visible = i === 0; break;
+    case 'steer': STEERK = [0.8, 1, 1.25][i]; break;
+    case 'gripw': ENV.gripOn = i === 0; break;
+    case 'vol': VOLK = [0.45, 0.75, 1][i]; if (SND && SND.master) SND.master.gain.value = 0.9 * VOLK; break;
+    default: break;
+  }
+}
+function setOpt(id, i, fromUI) {
+  const o = OPTS.find((x) => x.id === id);
+  if (!o) return;
+  const n = (i + o.vals.length) % o.vals.length;
+  if (OPT[id] === n) return;
+  OPT[id] = n;
+  saveOpt();
+  if (id === 'quality') { if (fromUI) location.reload(); return; }
+  applyOpt(id);
+  menuRefresh();
+}
+OPTS.forEach((o) => { if (o.id !== 'quality') applyOpt(o.id); });
+ENV.wipeMode = OPT.wipers; ENV.gripOn = OPT.gripw === 0;
+
+/* ---- HTML menü ---- */
+(() => {
+  const st = document.createElement('style');
+  st.textContent = `
+  #fmenu{position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:50;background:radial-gradient(ellipse at 50% 40%,rgba(10,12,16,.55),rgba(0,0,0,.82));backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding-bottom:84px;box-sizing:border-box}
+  #fmenu.on{display:flex}
+  #fcard{width:min(640px,94vw);max-height:calc(100vh - 120px);overflow:auto;background:linear-gradient(160deg,rgba(24,26,32,.96),rgba(10,11,14,.96));border:1px solid rgba(255,255,255,.14);border-radius:20px;box-shadow:0 20px 70px rgba(0,0,0,.6);padding:22px 24px 18px}
+  #fcard .bar{height:6px;border-radius:3px;margin:-8px 0 16px;background:repeating-linear-gradient(90deg,#fff 0 22px,#111 22px 44px);opacity:.9}
+  #fcard h1{margin:0;font-size:30px;letter-spacing:.14em;font-weight:800}
+  #fcard h1 span{color:#ffd166}
+  #fcard .sub{opacity:.6;font-size:13px;margin:4px 0 14px}
+  #fcard .grp{font-size:11px;letter-spacing:.22em;opacity:.5;margin:14px 0 6px}
+  .frow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+  .frow label{font-size:14px;opacity:.9;flex:0 0 38%}
+  .fseg{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;flex:1}
+  .fseg button{background:rgba(255,255,255,.07);color:#ddd;border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:7px 12px;font-size:13px;cursor:pointer;font-family:inherit}
+  .fseg button.on{background:#fff;color:#0b0b0d;border-color:#fff;font-weight:700}
+  .fseg button:hover{border-color:#ffd166}
+  #fgo{display:block;width:100%;margin-top:18px;padding:14px;border:0;border-radius:14px;background:linear-gradient(90deg,#fff,#d9d9de);color:#0b0b0d;font-size:17px;font-weight:800;letter-spacing:.12em;cursor:pointer}
+  #fgo:hover{background:#ffd166}
+  #fcard .tip{font-size:12px;opacity:.55;margin-top:12px;line-height:1.5}
+  #fgear{position:fixed;right:12px;top:12px;z-index:40;background:rgba(0,0,0,.55);color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:8px 14px;font-size:14px;cursor:pointer;font-family:inherit}
+  `;
+  document.head.appendChild(st);
+  const el = document.createElement('div');
+  el.id = 'fmenu';
+  let html = '<div id="fcard"><div class="bar"></div><h1>FEZA <span>DRIVE</span> VR</h1><div class="sub">Ayarlarını seç, sürüşe başla. Oyun içinde de değiştirebilirsin.</div>';
+  let lastG = '';
+  OPTS.forEach((o) => {
+    if (o.g !== lastG) { html += `<div class="grp">${o.g}</div>`; lastG = o.g; }
+    html += `<div class="frow"><label>${o.label}</label><div class="fseg" data-id="${o.id}">` + o.vals.map((v, k) => `<button data-k="${k}">${v}</button>`).join('') + '</div></div>';
+  });
+  html += '<button id="fgo">SÜRÜŞE BAŞLA</button><div class="tip">VR için: BAŞLA, sonra aşağıdaki Enter VR.<br>VR içinde menü: sol stick 1 sn basılı. Bilgisayarda: Esc.</div></div>';
+  el.innerHTML = html;
+  document.body.appendChild(el);
+  MENU.el = el;
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.id === 'fgo') { menuHtml(false); startAudio(); return; }
+    const seg = b.closest('.fseg');
+    if (seg) setOpt(seg.dataset.id, +b.dataset.k, true);
+  });
+  const gear = document.createElement('button');
+  gear.id = 'fgear'; gear.textContent = '⚙ Menü';
+  gear.onclick = () => menuHtml(true);
+  document.body.appendChild(gear);
+  MENU.gear = gear;
+})();
+function menuRefresh() {
+  if (MENU.el) MENU.el.querySelectorAll('.fseg').forEach((seg) => seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.k === OPT[seg.dataset.id])));
+  menuDrawVR();
+}
+function menuHtml(on) {
+  MENU.html = on;
+  MENU.el.classList.toggle('on', on);
+  MENU.gear.style.display = on ? 'none' : '';
+  if (on) menuRefresh();
+}
+window.addEventListener('keydown', (e) => { if (e.code === 'Escape') menuHtml(!MENU.html); });
+renderer.xr.addEventListener('sessionstart', () => { menuHtml(false); MENU.gear.style.display = 'none'; });
+renderer.xr.addEventListener('sessionend', () => { MENU.gear.style.display = ''; MENU.vr = false; menuPanel.visible = false; });
+
+/* ---- VR menüsü: kokpitte yüzen panel (sol stick 1 sn basılı ile açılır) ---- */
+const menuCv = mkCanvas(640, 760), menuCx = menuCv.getContext('2d');
+const menuTex = srgb(new THREE.CanvasTexture(menuCv));
+const menuPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.76), new THREE.MeshBasicMaterial({ map: menuTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+menuPanel.renderOrder = 200;
+menuPanel.visible = false;
+menuPanel.layers.set(3);
+camera.layers.enable(3);
+car.add(menuPanel);
+function menuDrawVR() {
+  const g = menuCx, W = 640, H = 760;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = 'rgba(10,12,16,0.93)';
+  g.beginPath(); g.roundRect(0, 0, W, H, 28); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 3; g.stroke();
+  for (let i = 0; i < 15; i++) { g.fillStyle = i % 2 ? '#111' : '#fff'; g.fillRect(24 + i * 38.5, 22, 38.5, 8); }
+  g.fillStyle = '#fff'; g.font = 'bold 34px system-ui, sans-serif'; g.textAlign = 'left';
+  g.fillText('FEZA DRIVE VR', 30, 78);
+  const rows = OPTS.filter((o) => !o.startOnly);
+  rows.forEach((o, i) => {
+    const y = 108 + i * 60;
+    const on = i === MENU.sel;
+    if (on) { g.fillStyle = 'rgba(255,209,102,.16)'; g.beginPath(); g.roundRect(18, y, W - 36, 54, 14); g.fill(); g.strokeStyle = '#ffd166'; g.lineWidth = 2; g.stroke(); }
+    g.fillStyle = on ? '#fff' : '#b6bcc6'; g.font = '24px system-ui, sans-serif'; g.textAlign = 'left';
+    g.fillText(o.label, 34, y + 35);
+    g.textAlign = 'right'; g.font = 'bold 25px system-ui, sans-serif'; g.fillStyle = on ? '#ffd166' : '#eef';
+    g.fillText((on ? '◀  ' : '') + o.vals[OPT[o.id]] + (on ? '  ▶' : ''), W - 34, y + 35);
+  });
+  g.textAlign = 'center'; g.fillStyle = '#7e8794'; g.font = '19px system-ui, sans-serif';
+  g.fillText('Stick: seç ve değiştir   Tetik / A: sonraki değer', W / 2, H - 52);
+  g.fillText('B / Y veya sol stick 1 sn: kapat', W / 2, H - 26);
+  menuTex.needsUpdate = true;
+}
+function menuVR(on) {
+  MENU.vr = on;
+  menuPanel.visible = on;
+  if (on) {
+    menuPanel.position.set(SEAT.x, SEAT.y + 0.02, SEAT.z - 0.78);
+    menuDrawVR();
+  }
+}
+const menuL = { up: false, side: false, trig: false, a: false, b: false };
+function menuInputVR(dt) {
+  const rows = OPTS.filter((o) => !o.startOnly);
+  let ay = 0, ax = 0, trig = false, a = false, bb = false;
+  for (const side of ['left', 'right']) {
+    const h = hands[side];
+    if (!h || !h.src || !h.src.gamepad) continue;
+    const gp = h.src.gamepad, b = gp.buttons, four = gp.axes.length >= 4;
+    const x = four ? gp.axes[2] : (gp.axes[0] || 0), y = four ? gp.axes[3] : (gp.axes[1] || 0);
+    if (Math.abs(y) > Math.abs(ay)) ay = y;
+    if (Math.abs(x) > Math.abs(ax)) ax = x;
+    if (b[0] && b[0].pressed) trig = true;
+    if (b[4] && b[4].pressed) a = true;
+    if (b[5] && b[5].pressed) bb = true;
+    const sp = !!(b[3] && b[3].pressed);
+    if (side === 'left') {
+      if (sp) { h.mHold = (h.mHold || 0) + dt; if (h.mHold > 1.0 && !h.mDone) { h.mDone = true; menuVR(false); buzz(h, 0.5, 60); } } else { h.mHold = 0; h.mDone = false; }
+    }
+    h.sPressed = sp;
+  }
+  S.horn = false;
+  if (Math.abs(ay) > 0.6) { if (!menuL.up) { menuL.up = true; MENU.sel = (MENU.sel + (ay > 0 ? 1 : -1) + rows.length) % rows.length; menuDrawVR(); } } else if (Math.abs(ay) < 0.35) menuL.up = false;
+  if (Math.abs(ax) > 0.6) { if (!menuL.side) { menuL.side = true; setOpt(rows[MENU.sel].id, OPT[rows[MENU.sel].id] + (ax > 0 ? 1 : -1)); } } else if (Math.abs(ax) < 0.35) menuL.side = false;
+  if ((trig && !menuL.trig) || (a && !menuL.a)) setOpt(rows[MENU.sel].id, OPT[rows[MENU.sel].id] + 1);
+  if (bb && !menuL.b) menuVR(false);
+  menuL.trig = trig; menuL.a = a; menuL.b = bb;
+}
+menuRefresh();
+menuHtml(true);
+
+if (window.__dbg) Object.assign(window.__dbg, { OPT, setOpt, menuHtml, menuVR, ENV, updateEnv, weatherCycle, todNext });
 
 /* ================= Ana döngü ================= */
 updateWorld(S.x, S.z, true);
-for (let i = 0; i < 80 && cars.length < NPC_MAX; i++) npcSpawn();
-for (let i = 0; i < 120 && peds.length < PED_MAX; i++) pedSpawn();
+for (let i = 0; i < 80 && cars.length < npcLimit; i++) npcSpawn();
+for (let i = 0; i < 120 && peds.length < pedLimit; i++) pedSpawn();
 const clock = new THREE.Clock();
 let hudT = 0;
 renderer.setAnimationLoop(() => {
