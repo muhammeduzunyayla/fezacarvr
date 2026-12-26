@@ -786,6 +786,7 @@ let mirFrame = 0;
 function renderMirrors() {
   if (!MIRRORS.length) return;
   mirFrame++;
+  const prevRT = renderer.getRenderTarget();
   const xrOn = renderer.xr.enabled, shAuto = renderer.shadowMap.autoUpdate;
   const slow = renderer.xr.isPresenting || LITE;     // VR'da aynalar sırayla güncellenir
   renderer.xr.enabled = false;
@@ -795,7 +796,7 @@ function renderMirrors() {
     renderer.setRenderTarget(m.rt);
     renderer.render(scene, m.cam);
   });
-  renderer.setRenderTarget(null);
+  renderer.setRenderTarget(prevRT);
   renderer.shadowMap.autoUpdate = shAuto;
   renderer.xr.enabled = xrOn;
 }
